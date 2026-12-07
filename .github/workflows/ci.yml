@@ -17,4 +17,5 @@ jobs:
       - run: ruff check src/evo_loto tests/test_evo_loto.py
       - run: mypy --python-version 3.12 --follow-imports=silent src/evo_loto
       - run: python -m pytest -o addopts='' -q
+      - run: python -S -m src.evo_loto.cli --help
       - run: bash -n scripts/evo-state.sh
