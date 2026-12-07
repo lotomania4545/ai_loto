@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
+from src.evo_loto.cli import dispatch, parser
 from src.evo_loto.storage import LOTTO_DATA_HUB, connect, history, ingest
 
 
@@ -53,3 +54,18 @@ def test_hub_does_not_overwrite_conflicting_existing_result():
             load.return_value = json.dumps([{**record(), "bonus": [42]}])
             assert ingest(db, "lotto-data-hub")["rejected"] == 1
         assert history(db)[0][3] == 43
+
+
+def test_data_update_uses_hub_by_default(monkeypatch):
+    for name in ("EVO_DATA_SOURCE", "EVO_CSV_SOURCE", "EVO_VERIFY_SOURCE"):
+        monkeypatch.delenv(name, raising=False)
+    args = parser().parse_args(["data", "update"])
+    with closing(connect(":memory:")) as db:
+        with patch("src.evo_loto.storage.read_source", return_value=json.dumps([record()])) as load:
+            assert dispatch(db, args)["inserted"] == 1
+        load.assert_called_once_with(LOTTO_DATA_HUB)
+    monkeypatch.setenv("EVO_CSV_SOURCE", "legacy.csv")
+    assert parser().parse_args(["data", "update"]).source == "legacy.csv"
+    monkeypatch.setenv("EVO_DATA_SOURCE", "new.csv")
+    assert parser().parse_args(["data", "update"]).source == "new.csv"
+    assert parser().parse_args(["data", "update", "--source", "explicit.csv"]).source == "explicit.csv"

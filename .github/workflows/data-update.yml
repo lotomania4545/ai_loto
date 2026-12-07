@@ -2,12 +2,35 @@ name: EVO-Loto data-update
 on:
   workflow_dispatch:
   schedule:
-    - cron: '17 13 * * 1,4'
+    # 22:17 JST on draw days and the following evenings for delayed publication.
+    - cron: '17 13 * * 1,2,4,5'
 permissions:
-  contents: write
+  contents: read
 jobs:
-  operate:
-    if: github.event_name == 'workflow_dispatch' || (vars.ENABLE_EVO_SCHEDULES == 'true')
+  fetch:
+    if: github.ref_name == github.event.repository.default_branch && vars.ENABLE_EVO_STATE_WRITES != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Fetch and validate draw history
+        env:
+          EVO_DATA_SOURCE: ${{ vars.EVO_DATA_SOURCE }}
+          EVO_CSV_SOURCE: ${{ vars.EVO_CSV_SOURCE }}
+          EVO_VERIFY_SOURCE: ${{ vars.EVO_VERIFY_SOURCE }}
+        run: |
+          db="$RUNNER_TEMP/evo-loto-fetch.sqlite3"
+          python -m src.evo_loto.cli --db "$db" data update
+          python -m src.evo_loto.cli --db "$db" data validate
+  persist:
+    if: github.ref_name == github.event.repository.default_branch && vars.ENABLE_EVO_STATE_WRITES == 'true'
+    permissions:
+      contents: write
     uses: ./.github/workflows/evo-state.yml
     with:
       action: data

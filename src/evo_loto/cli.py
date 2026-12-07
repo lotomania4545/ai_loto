@@ -26,8 +26,8 @@ def parser():
 
     data = add("data", ("update", "validate"))
     data["update"].add_argument(
-        "--source", default=os.getenv("EVO_DATA_SOURCE") or os.getenv("EVO_CSV_SOURCE"),
-        help="local CSV, HTTPS CSV or lotto-data-hub",
+        "--source", default=os.getenv("EVO_DATA_SOURCE") or os.getenv("EVO_CSV_SOURCE") or "lotto-data-hub",
+        help="data source (default: lotto-data-hub). Accepts a local or HTTPS CSV.",
     )
     data["update"].add_argument("--verify", default=os.getenv("EVO_VERIFY_SOURCE"))
     methods = add("research", ("plan", "run", "resume", "status", "benchmark"))
@@ -103,8 +103,6 @@ def dispatch(db, args):
         case ("init", _):
             return {"initialized": True}
         case ("data", "update"):
-            if not args.source:
-                raise ValueError("data source required")
             result = ingest(db, args.source, args.verify)
             result["settled"] = settle(db)
             return result
