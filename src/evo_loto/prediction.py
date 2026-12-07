@@ -6,9 +6,10 @@ from random import Random
 from zoneinfo import ZoneInfo
 
 from . import champion
+from .calibration import CALIBRATION_PROTOCOL, UNIFORM, ProbabilityEvaluation, warm_up
 from .evaluation import match_results, random_tickets
 from .models import Model
-from .research import ranking
+from .research import eligible_history, ranking
 from .storage import canonical, digest, history, now, validate_history
 
 
@@ -54,6 +55,15 @@ def predict(db, deadline, tickets=5, seed=0, dry_run=False, commit=None):
             identifier, challenger, incumbent = competition
             pre_registered = {"id": identifier, "candidate": list(tickets_for(challenger, 1)[0]),
                               "incumbent": list(tickets_for(incumbent, 1)[0]) if incumbent else None}
+        calibration_history = eligible_history(db, draws)
+        probabilities = [UNIFORM] * 43
+        training_rounds = 0
+        if spec and calibration_history:
+            model = Model.deserialize(spec)
+            calibrator = warm_up(model, calibration_history, len(calibration_history))
+            scores = model.fit([draw[2] for draw in calibration_history]).predict_scores()
+            probabilities = calibrator.probabilities(scores)
+            training_rounds = calibrator.training_rounds
         created_at = now()
         if datetime.fromisoformat(created_at) >= cutoff:
             raise ValueError("deadline passed during forecast generation")
@@ -61,6 +71,8 @@ def predict(db, deadline, tickets=5, seed=0, dry_run=False, commit=None):
                    "tickets": [list(t) for t in candidates], "data_version": data_version,
                    "model": spec, "historical_selection_metrics": metrics, "commit": commit,
                    "control_tickets": [list(ticket) for ticket in control],
+                   "marginals": {"protocol": CALIBRATION_PROTOCOL, "training_rounds": training_rounds,
+                                 "main_number_probabilities": probabilities},
                    "competition": pre_registered,
                    "verification": ("前向き評価の昇格基準を満たした Champion を使用。"
                                     if promoted else
@@ -88,6 +100,11 @@ def settle(db):
                 if control is None:
                     control = random_tickets(Random(digest(forecast)), len(forecast["tickets"]))
                 result["baseline"] = match_results(control, draw)
+                marginals = forecast.get("marginals")
+                if marginals and marginals["protocol"] == CALIBRATION_PROTOCOL:
+                    metrics = ProbabilityEvaluation()
+                    metrics.add(marginals["main_number_probabilities"], draw[2])
+                    result["probability_metrics"] = metrics.summary()
                 competition = forecast.get("competition")
                 if competition:
                     actual = set(draw[2])

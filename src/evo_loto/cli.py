@@ -12,7 +12,7 @@ from .experiments import negative_control
 from .evaluation import null_distribution
 from .mathematics import DOMAINS
 from .prediction import line_notify, predict, settle
-from .storage import connect, history, ingest, validate_history, version
+from .storage import backup, connect, history, ingest, validate_history, version
 
 
 def parser():
@@ -61,7 +61,7 @@ def parser():
     forecast.add_argument("--notify", action="store_true")
     for command in add("report", ("daily", "weekly")).values():
         command.add_argument("--output", type=Path, required=True)
-    add("system", ("doctor",))
+    add("system", ("doctor", "backup"))["backup"].add_argument("--output", type=Path, required=True)
     return root
 
 
@@ -86,6 +86,16 @@ def report(db, output):
         rows.append(f"| {spec['hypothesis_id'][:12]} | {spec['mathematical_domain']} | "
                     f"{metrics['start_round']}–{metrics['end_round']} | {metrics['mean']:.3f} | "
                     f"{rates} | {ratio} |")
+    calibrated = [(spec, metrics["probability_metrics"]) for spec, metrics, _ in ranked
+                  if metrics.get("probability_metrics")]
+    if calibrated:
+        rows.extend(["", "## 本数字ごとの確率評価（探索期間）", "",
+                     "| モデル | Brier | 一様 Brier | Log Loss | 一様 Log Loss | 校正誤差 |",
+                     "| --- | ---: | ---: | ---: | ---: | ---: |"])
+        for spec, metrics in calibrated:
+            values = " | ".join(f"{metrics[key]:.4f}" for key in
+                                ("brier", "uniform_brier", "log_loss", "uniform_log_loss", "ece"))
+            rows.append(f"| {spec['hypothesis_id'][:12]} | {values} |")
     rows.extend(["", f"1口の無作為予測の理論平均一致数は {36 / 43:.3f} です。",
                  "", "## 確定予測と前向き評価", ""])
     for draw, payload, outcome in db.execute(
@@ -98,6 +108,12 @@ def report(db, output):
         if outcome:
             result = json.loads(outcome)
             rows.append(f"  - 一致数 {result['hits']}。無作為対照 {result['baseline']['hits']}。")
+            metrics = result.get("probability_metrics")
+            if metrics:
+                rows.append(f"  - 本数字の Brier {metrics['brier']:.4f}、"
+                            f"一様基準 {metrics['uniform_brier']:.4f}。"
+                            f"Log Loss {metrics['log_loss']:.4f}、"
+                            f"一様基準 {metrics['uniform_log_loss']:.4f}。")
     selection = champion.status(db)
     rows.extend(["", "## Champion / Challenger", "",
                  f"- Champion {selection['champion'] or '未昇格'}"])
@@ -169,6 +185,8 @@ def dispatch(db, args):
             return result
         case ("report", _):
             return report(db, args.output)
+        case ("system", "backup"):
+            return backup(db, args.output)
         case ("system", "doctor"):
             integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
             return {"integrity": integrity, "discontinuities": validate_history(history(db))}
@@ -178,6 +196,9 @@ def dispatch(db, args):
 def main():
     args = parser().parse_args()
     try:
+        if (args.group == "system" and args.action == "backup"
+                and not Path(args.db).is_file()):
+            raise ValueError("backup requires an existing on-disk SQLite database")
         with closing(connect(args.db)) as db:
             result = dispatch(db, args)
         print(json.dumps(result, ensure_ascii=False, allow_nan=False))

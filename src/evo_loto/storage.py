@@ -3,8 +3,12 @@ import csv
 import hashlib
 import io
 import json
+import os
 import sqlite3
+import tempfile
+from contextlib import closing
 from datetime import date, datetime, timezone
+from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
@@ -218,3 +222,20 @@ def ingest(db, source, verification=None):
 def validate_history(draws):
     return [(a[0], b[0]) for a, b in zip(draws, draws[1:])
             if b[0] != a[0] + 1 or b[1] <= a[1]]
+
+
+def backup(db, output: Path):
+    """Write a checked SQLite snapshot without replacing an existing file."""
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(f"backup already exists: {output}")
+    with tempfile.TemporaryDirectory(prefix=".evo-backup-", dir=output.parent) as directory:
+        staging = Path(directory) / "snapshot.sqlite3"
+        with closing(sqlite3.connect(staging)) as target:
+            db.backup(target)
+            checks = target.execute("PRAGMA integrity_check").fetchall()
+            if checks != [("ok",)]:
+                raise ValueError("SQLite backup failed the integrity check")
+        staging.chmod(0o600)
+        # Publishing via a hard link is atomic and fails if another process won the path.
+        os.link(staging, output)
+    return {"backup": str(output), "bytes": output.stat().st_size, "integrity": "ok"}

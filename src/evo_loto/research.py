@@ -11,7 +11,7 @@ from .mathematics import DOMAINS
 from .models import Hypothesis, Model, generate
 from .storage import canonical, digest, history, now, validate_history
 
-PROTOCOL = "walk-v2"
+PROTOCOL = "walk-v3"
 
 
 def eligible_history(db, draws):
@@ -26,7 +26,7 @@ def evaluate_candidate(spec, draws, seed):
     started = time.monotonic()
     model = Model(spec)
     stop = len(draws)
-    screen = walk_forward(model, draws, stop - 12, stop, seed, replicates=19)
+    screen = walk_forward(model, draws, stop - 12, stop, seed, replicates=19, calibration=False)
     metrics = {"stage": "screened_out", "screen": screen}
     if screen["mean"] >= 0.5:
         start = max(16, stop - 64)

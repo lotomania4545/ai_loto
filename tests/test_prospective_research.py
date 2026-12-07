@@ -35,6 +35,7 @@ def test_prediction_preregisters_frozen_models_and_control():
         assert champion.status(db)["competitions"] == []
         forecast = predict(db, cutoff.isoformat(), commit="test")
         assert len(forecast["control_tickets"]) == 5
+        assert sum(forecast["marginals"]["main_number_probabilities"]) == pytest.approx(6)
         entry = champion.status(db)["competitions"][0]
         assert (entry["start_round"], entry["end_round"]) == (65, 128)
         assert predict(db, cutoff.isoformat(), seed=999) == forecast
@@ -47,6 +48,7 @@ def test_prediction_preregisters_frozen_models_and_control():
         db.commit()
         assert settle(db) == 1
         outcome = json.loads(db.execute("SELECT payload FROM outcomes WHERE round=65").fetchone()[0])
+        assert outcome["probability_metrics"]["draws"] == 1
         assert outcome["competition"]["id"] == entry["id"]
         assert outcome["competition"]["baseline"] == outcome["baseline"]["hits"][0]
         assert champion.current(db) is None

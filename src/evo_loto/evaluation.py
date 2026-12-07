@@ -6,6 +6,8 @@ from statistics import mean
 
 from src.utils.helpers import calculate_hits
 
+from .calibration import ProbabilityEvaluation, warm_up
+
 NULL_MEAN = 36 / 43
 
 
@@ -49,17 +51,24 @@ def adjust(p_values):
     return {"bonferroni": [min(1., size * p) for p in p_values], "holm": holm, "fdr_bh": fdr}
 
 
-def walk_forward(model, draws, start, stop, seed, count=1, price=300, replicates=199):
+def walk_forward(model, draws, start, stop, seed, count=1, price=300, replicates=199, *, calibration=True):
     rng = Random(seed)
     hits = []
     draw_means = []
     revenues = []
     baseline = []
     baseline_revenues = []
+    calibrator = warm_up(model, draws, start) if calibration else None
+    probability_metrics = ProbabilityEvaluation() if calibration else None
     prefix = [row[2] for row in draws[:start]]
     for position in range(start, stop):
         draw = draws[position]
-        tickets = model.fit(prefix).predict_candidates(count)
+        model.fit(prefix)
+        scores = model.predict_scores()
+        tickets = model.predict_candidates(count, scores=scores)
+        if calibrator is not None and probability_metrics is not None:
+            probability_metrics.add(calibrator.probabilities(scores), draw[2])
+            calibrator.observe(scores, draw[2])
         result = match_results(tickets, draw)
         hits.extend(result["hits"])
         draw_means.append(mean(result["hits"]))
@@ -94,6 +103,7 @@ def walk_forward(model, draws, start, stop, seed, count=1, price=300, replicates
         "start_round": draws[start][0], "end_round": draws[stop - 1][0],
         "draws": stop - start, "tickets_per_draw": count, "ticket_price_yen": price,
         "mean": observed, "top_6_recall": observed / 6,
+        "probability_metrics": probability_metrics.summary() if probability_metrics else None,
         "distribution": [histogram[k] for k in range(7)],
         "rates": {str(k): sum(histogram[j] for j in range(k, 7)) / len(hits)
                   for k in range(3, 7)},

@@ -122,8 +122,9 @@ class Model:
                      spec.temporal_lags[1], *arguments)
         return [calculate(spec.formula_ast, a, b) for a, b in zip(x, y, strict=True)]
 
-    def predict_candidates(self, count=1):
-        scores = self.predict_scores()
+    def predict_candidates(self, count=1, *, scores=None):
+        if scores is None:
+            scores = self.predict_scores()
         ranking = sorted(UNIVERSE, key=lambda n: (-scores[n - 1], n))
         pool = ranking[:10]
         previous = set(self.history[-1]) if self.history else set()
