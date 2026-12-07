@@ -1,7 +1,7 @@
 """Candidate-wise temporal features on the 43-number universe."""
 from collections import Counter
 from itertools import combinations
-from math import ceil, cos, dist, gcd, pi, sin
+from math import ceil, cos, dist, gcd, log, pi, sin
 from random import Random
 
 UNIVERSE = tuple(range(1, 44))
@@ -9,7 +9,8 @@ PRIMES = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41}
 LAYOUTS = ("row", "column", "reverse", "snake", "zigzag", "spiral", "rotate", "mirror",
            "diagonal", "prime", "modulo", "sequence", "bit", "permutation")
 DOMAINS = ("frequency", "recency", "gap", "trend", "number_theory", "sequence", "lattice",
-           "geometry", "multidimensional", "graph", "signal", "nonlinear")
+           "geometry", "multidimensional", "graph", "signal", "nonlinear",
+           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle")
 
 
 def lattice(width, layout="row", seed=0):
@@ -79,8 +80,39 @@ def features(domain, history, window, lag, width, layout, seed):
         return [sum(gcd(n, m) > 1 for m in last) / 6 for n in UNIVERSE]
     if domain == "sequence":
         return [sum(abs(n - m) in {1, 2, 3, 5, 8, 13, 21, 34} for m in last) / 6 for n in UNIVERSE]
-    if domain in ("lattice", "geometry", "multidimensional"):
-        points = {n: p for p, n in lattice(width, layout, seed).items() if n is not None}
+    if domain in ("transition", "hypergraph", "autocorrelation", "entropy"):
+        recent_sets = [set(draw) for draw in recent]
+        if domain == "transition":
+            transition_weights = [len(recent_sets[-1] & previous) for previous in recent_sets[:-1]]
+            total = sum(transition_weights) + 1
+            return [(6 / 43 + sum(weight for weight, result in zip(transition_weights, recent_sets[1:], strict=True)
+                                  if n in result)) / total for n in UNIVERSE]
+        if domain == "hypergraph":
+            return [sum(len(draw.intersection(last)) ** 2 for draw in recent_sets if n in draw)
+                    / (36 * len(recent)) for n in UNIVERSE]
+        probabilities = [counts[n] / len(recent) for n in UNIVERSE]
+        if domain == "entropy":
+            return [-p * log(p) - (1 - p) * log(1 - p) if 0 < p < 1 else 0.
+                    for p in probabilities]
+        previous, following = recent_sets[:-1], recent_sets[1:]
+        return [sum((int(n in a) - p) * (int(n in b) - p)
+                    for a, b in zip(previous, following, strict=True)) / max(1, len(previous))
+                for n, p in zip(UNIVERSE, probabilities, strict=True)]
+    if domain in ("lattice", "geometry", "multidimensional", "toroidal", "triangle"):
+        grid = lattice(width, layout, seed)
+        points = {n: p for p, n in grid.items() if n is not None}
+        if domain == "toroidal":
+            rows = 1 + max(r for r, _ in grid)
+            columns = 1 + max(c for _, c in grid)
+
+            def periodic_distance(a, b):
+                dr, dc = (abs(a[0] - b[0]), abs(a[1] - b[1]))
+                return dist((0, 0), (min(dr, rows - dr), min(dc, columns - dc)))
+
+            return [sum(1 / (1 + periodic_distance(points[n], points[m])) for m in last) / 6
+                    for n in UNIVERSE]
+        if domain == "triangle":
+            return triangle_scores(points, last)
         if domain == "multidimensional":
             points = {n: (r, c, sin(n * pi / 43)) for n, (r, c) in points.items()}
         if domain == "lattice":
@@ -97,3 +129,13 @@ def features(domain, history, window, lag, width, layout, seed):
         target = 43 * 3.9 * state * (1 - state)
         return [1 / (1 + abs(n - target)) for n in UNIVERSE]
     raise ValueError("unknown domain")
+
+
+def triangle_scores(points, last):
+    def double_area(a, b, c):
+        return abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+
+    observed = sorted(double_area(*(points[n] for n in triple)) for triple in combinations(last, 3))
+    typical = (observed[9] + observed[10]) / 2
+    return [sum(1 / (1 + abs(double_area(points[n], points[a], points[b]) - typical))
+                for a, b in combinations(last, 2) if n not in (a, b)) / 15 for n in UNIVERSE]

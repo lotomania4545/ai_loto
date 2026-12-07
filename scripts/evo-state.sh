@@ -43,6 +43,8 @@ case "$EVO_ACTION" in
     group=research; operation=run
     if [[ $EVO_ACTION == evolve ]]; then group=evolve; fi
     if [[ $EVO_ACTION == resume ]]; then operation=resume; fi
+    strategy=()
+    if [[ $group == research ]]; then strategy=(--strategy "${EVO_STRATEGY:-coverage}"); fi
     remaining=${EVO_BUDGET:-24}
     minutes=${EVO_MINUTES:-5}
     if [[ ! $remaining =~ ^[1-9][0-9]{0,2}$ || ! $minutes =~ ^[1-9][0-9]?$ ]] \
@@ -56,7 +58,7 @@ case "$EVO_ACTION" in
       time_left=$(((deadline - SECONDS + 59) / 60))
       result=$("${cli[@]}" "$group" "$operation" --domain "${EVO_DOMAIN:-all}" \
         --budget "$batch" --minutes "$time_left" \
-        --workers "${EVO_WORKERS:-1}" --seed "${EVO_SEED:-0}" "${extra[@]}")
+        --workers "${EVO_WORKERS:-1}" --seed "${EVO_SEED:-0}" "${extra[@]}" "${strategy[@]}")
       printf '%s\n' "$result"
       if [[ ${DRY_RUN:-false} == true ]]; then exit 0; fi
       persist_state

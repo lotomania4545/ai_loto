@@ -1,0 +1,80 @@
+"""Deterministic, cursor-addressable search strategies."""
+from dataclasses import replace
+from itertools import product
+from random import Random
+
+from .mathematics import DOMAINS, LAYOUTS
+from .models import BINARY, Hypothesis, generate
+
+STRATEGIES = ("coverage", "grid", "random", "beam")
+WINDOWS = (8, 26, 104)
+LAGS = (1, 2, 4)
+FORMULAS = ("x", ("sub", 0, "x"))
+PARAMETERS = tuple(product(WINDOWS, LAGS, FORMULAS))
+SPATIAL = ("lattice", "geometry", "multidimensional", "toroidal", "triangle")
+SHAPES = tuple((width, layout) for width, layout in product(range(2, 23), LAYOUTS)
+               if (width, layout) != (7, "row"))
+
+
+def domains_for(domain):
+    return DOMAINS if domain == "all" else (domain,)
+
+
+def grid_size(domain):
+    return len(PARAMETERS) * sum(1 + (len(SHAPES) if name in SPATIAL else 0)
+                                 for name in domains_for(domain))
+
+
+def grid_candidate(seed, index, domain, created_at):
+    domains = domains_for(domain)
+    base_size = len(PARAMETERS) * len(domains)
+    if not 0 <= index < grid_size(domain):
+        raise ValueError("grid cursor outside its parameter space")
+    if index < base_size:
+        parameter, position = divmod(index, len(domains))
+        selected, width, layout = domains[position], 7, "row"
+    else:
+        spatial = tuple(name for name in domains if name in SPATIAL)
+        slot, position = divmod(index - base_size, len(spatial))
+        shape, parameter = divmod(slot, len(PARAMETERS))
+        selected = spatial[position]
+        width, layout = SHAPES[shape]
+    window, lag, formula = PARAMETERS[parameter]
+    return Hypothesis(selected, selected, layout, width, window, (lag, 1), formula, seed,
+                      created_at=created_at)
+
+
+def beam_candidate(seed, index, domain, parents, created_at):
+    if not parents:
+        return generate(seed, index, domain, created_at=created_at)
+    parent = parents[index % len(parents)]
+    rng = Random(f"beam:{seed}:{index}:{domain}")
+    fields = {
+        "window": rng.choice(tuple(window for window in WINDOWS if window != parent.window)),
+        "temporal_lags": (parent.temporal_lags[0] % 8 + 1, parent.temporal_lags[1]),
+        "formula_ast": rng.choice((("add", "x", "y"), ("sub", "x", "y"), ("mul", "x", "y"))),
+    }
+    if parent.mathematical_domain in SPATIAL:
+        fields["width"] = 2 + (parent.width - 1) % 21
+        fields["representation"] = LAYOUTS[(LAYOUTS.index(parent.representation) + 1) % len(LAYOUTS)]
+    gene = rng.choice(tuple(fields))
+    return replace(parent, **{gene: fields[gene]}, generation=parent.generation + 1,
+                   parent_hypothesis_ids=(parent.hypothesis_id,), created_at=created_at)
+
+
+def candidate(strategy, seed, index, domain, parents, created_at):
+    if strategy == "grid":
+        return grid_candidate(seed, index, domain, created_at)
+    if strategy == "beam":
+        return beam_candidate(seed, index, domain, parents, created_at)
+    if strategy == "random":
+        rng = Random(f"random:{seed}:{index}:{domain}")
+        return Hypothesis(
+            rng.choice(domains_for(domain)), rng.choice(DOMAINS), rng.choice(LAYOUTS),
+            rng.randrange(2, 23), rng.choice(WINDOWS), (rng.choice(LAGS), rng.choice(LAGS)),
+            rng.choice((*FORMULAS, (rng.choice(tuple(BINARY)), "x", "y"))),
+            rng.randrange(2**32), created_at=created_at,
+        )
+    if strategy == "coverage":
+        return generate(seed, index, domain, parents, created_at)
+    raise ValueError("unknown research strategy")

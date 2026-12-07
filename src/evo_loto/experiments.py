@@ -4,6 +4,7 @@ from contextlib import closing
 from random import Random
 
 from .research import PROTOCOL, eligible_history, ranking, run
+from .search_spaces import STRATEGIES
 from .storage import canonical, connect, digest, history, now, validate_history
 
 CONTROL_PROTOCOL = "search-replay-v1"
@@ -17,7 +18,7 @@ def simulate(draws, rng):
     return result
 
 
-def replay(draws, budget, seed, evolve):
+def replay(draws, budget, seed, evolve, strategy):
     with closing(connect(":memory:")) as isolated:
         isolated.executemany(
             "INSERT INTO draws VALUES (?,?,?,?,?,?,?,?)",
@@ -25,32 +26,34 @@ def replay(draws, budget, seed, evolve):
              for number, day, main, bonus, prizes in draws),
         )
         isolated.commit()
-        result = run(isolated, seed=seed, budget=budget, evolve=evolve)
+        result = run(isolated, seed=seed, budget=budget, evolve=evolve, strategy=strategy)
         if result["processed"] != budget:
             raise ValueError("replay exceeded the resource budget")
         ranked = ranking(isolated, result["version"], 1)
         return ranked[0][1]["fitness"] if ranked else None
 
 
-def negative_control(db, budget=12, replicates=19, seed=0, evolve=False):
+def negative_control(db, budget=12, replicates=19, seed=0, evolve=False, strategy="coverage"):
     if not 1 <= budget <= 24 or not 1 <= replicates <= 39 or not 0 <= seed < 2**32:
         raise ValueError("negative control limit: 24 candidates, 39 replicates and a uint32 seed")
+    if strategy not in STRATEGIES or (evolve and strategy != "coverage"):
+        raise ValueError("choose a supported strategy; evolve uses coverage")
     draws = eligible_history(db, history(db))[-128:]
     if len(draws) < 48 or validate_history(draws):
         raise ValueError("negative control requires 48 continuous draws")
     version = digest(draws)
-    identifier = digest([CONTROL_PROTOCOL, PROTOCOL, version, budget, replicates, seed, evolve])
+    identifier = digest([CONTROL_PROTOCOL, PROTOCOL, version, budget, replicates, seed, evolve, strategy])
     existing = db.execute("SELECT payload FROM research_experiments WHERE id=?", (identifier,)).fetchone()
     if existing:
         return json.loads(existing[0])
-    observed = replay(draws, budget, seed, evolve)
+    observed = replay(draws, budget, seed, evolve, strategy)
     rng = Random(f"fair-draw:{seed}")
-    simulated = [replay(simulate(draws, rng), budget, seed, evolve) for _ in range(replicates)]
+    simulated = [replay(simulate(draws, rng), budget, seed, evolve, strategy) for _ in range(replicates)]
     exceedances = (replicates if observed is None else
                    sum(score is not None and score >= observed for score in simulated))
     result = {"id": identifier, "protocol": CONTROL_PROTOCOL, "research_protocol": PROTOCOL,
               "data_version": version, "start_round": draws[0][0], "end_round": draws[-1][0],
-              "seed": seed, "evolution": evolve, "candidates_per_search": budget,
+              "seed": seed, "evolution": evolve, "strategy": strategy, "candidates_per_search": budget,
               "simulated_searches": replicates, "observed_max_fitness": observed,
               "null_max_fitness": simulated, "p_mc": (1 + exceedances) / (1 + replicates)}
     with db:

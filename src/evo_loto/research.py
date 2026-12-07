@@ -12,10 +12,11 @@ from pathlib import Path
 
 from .evaluation import adjust, walk_forward
 from .mathematics import DOMAINS
-from .models import Hypothesis, Model, generate
+from .models import Hypothesis, Model
+from .search_spaces import STRATEGIES, candidate, grid_size
 from .storage import canonical, digest, history, now, validate_history
 
-PROTOCOL = "walk-v4"
+PROTOCOL = "walk-v5"
 GENERATION_SIZE = 8
 
 
@@ -61,12 +62,12 @@ def ranking(db, data_version, limit=10):
                                             item[0]["hypothesis_id"]))[:limit]
 
 
-def generation_parents(db, version, scope, boundary):
+def generation_parents(db, version, scope, boundary, beam=False):
     rows = db.execute(
-        "SELECT hypothesis FROM trials WHERE version=? AND scope=? AND cursor<? "
+        "SELECT hypothesis FROM trials WHERE version=? AND scope=? AND cursor>=? AND cursor<? "
         "AND json_extract(metrics, '$.stage')='walk_forward' "
         "ORDER BY json_extract(metrics, '$.fitness') DESC, model_id LIMIT 4",
-        (version, scope, boundary),
+        (version, scope, max(0, boundary - GENERATION_SIZE) if beam else 0, boundary),
     )
     return tuple(Model.deserialize(json.loads(spec)).spec for spec, in rows)
 
@@ -82,10 +83,10 @@ def stop_worker_when_parent_exits():
 
 
 def run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False,
-        monthly_minutes=60, storage_mb=64, stop_requested=None):
+        monthly_minutes=60, storage_mb=64, stop_requested=None, strategy="coverage"):
     path = db.execute("PRAGMA database_list").fetchone()[2]
     arguments = (db, seed, domain, budget, minutes, workers, evolve, monthly_minutes, storage_mb,
-                 stop_requested)
+                 stop_requested, strategy)
     if not path:
         return _run(*arguments)
     with Path(path + ".research.lock").open("a") as lock:
@@ -97,12 +98,14 @@ def run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False,
 
 
 def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False,
-        monthly_minutes=60, storage_mb=64, stop_requested=None):
+        monthly_minutes=60, storage_mb=64, stop_requested=None, strategy="coverage"):
     if (domain not in (*DOMAINS, "all") or not 1 <= budget <= 500
             or not 1 <= minutes <= 20 or not 1 <= workers <= 4
             or not 0 <= seed < 2**32 or not 1 <= monthly_minutes <= 600
             or not 1 <= storage_mb <= 128):
         raise ValueError("invalid domain, seed or research budget")
+    if strategy not in STRATEGIES or (evolve and strategy != "coverage"):
+        raise ValueError("choose a supported strategy; evolve uses coverage")
     all_draws = history(db)
     eligible = eligible_history(db, all_draws)
     if len(eligible) < 48 or validate_history(eligible):
@@ -111,10 +114,11 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
     # forecasts provide independent evidence for this adaptive procedure.
     draws = eligible[:-16]
     data_version = digest(all_draws)
-    scope = canonical([PROTOCOL, seed, domain, evolve])
+    scope = canonical([PROTOCOL, seed, domain, evolve, strategy])
     row = db.execute("SELECT MAX(cursor) FROM trials WHERE version=? AND scope=?",
                      (data_version, scope)).fetchone()
     cursor = 0 if row[0] is None else row[0] + 1
+    theoretical = grid_size(domain) if strategy == "grid" else None
     month = now()[:7]
     deadline = time.monotonic() + 60 * minutes
     processed = 0
@@ -138,8 +142,14 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
                 break
             boundary = cursor - cursor % GENERATION_SIZE
             batch = min(workers, budget - processed, boundary + GENERATION_SIZE - cursor)
-            parents = generation_parents(db, data_version, scope, boundary) if evolve else ()
-            candidates = [generate(seed, cursor + offset, domain, parents, now())
+            if theoretical is not None:
+                if cursor >= theoretical:
+                    reason = "space_exhausted"
+                    break
+                batch = min(batch, theoretical - cursor)
+            parents = (generation_parents(db, data_version, scope, boundary, beam=strategy == "beam")
+                       if evolve or strategy == "beam" else ())
+            candidates = [candidate(strategy, seed, cursor + offset, domain, parents, now())
                           for offset in range(batch)]
             pending: dict[str, Hypothesis] = {}
             for spec in candidates:
@@ -173,7 +183,10 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
     finally:
         if pool:
             pool.shutdown(cancel_futures=True)
-    return {"version": data_version, "cursor": cursor, "processed": processed, "stop": reason}
+    if theoretical == cursor and reason == "candidate_budget":
+        reason = "space_exhausted"
+    return {"version": data_version, "cursor": cursor, "processed": processed, "stop": reason,
+            "strategy": strategy, "theoretical_candidates": theoretical}
 
 
 def status(db):
@@ -185,7 +198,12 @@ def status(db):
     for payload, metrics in db.execute("SELECT hypothesis, metrics FROM trials WHERE metrics IS NOT NULL"):
         domains[json.loads(payload)["mathematical_domain"]] += 1
         full += json.loads(metrics)["stage"] == "walk_forward"
+    strategies = {strategy: {"generated": count, "evaluated": measured}
+                  for strategy, count, measured in db.execute(
+                      "SELECT COALESCE(json_extract(scope, '$[4]'), 'coverage'), "
+                      "COUNT(*), COUNT(metrics) FROM trials GROUP BY 1")}
     return {"generated": generated, "unique": unique, "evaluated": tested, "walk_forward": full,
+            "strategies": strategies,
             "worker_seconds": seconds, "domains": domains}
 
 

@@ -352,7 +352,7 @@ CSV の必須ヘッダーは **round,date,n1,n2,n3,n4,n5,n6,bonus** です。日
 
 負の対照は、観測履歴と同じ長さの公平な模擬抽選を生成し、候補生成・スクリーニング・選抜を同じ条件で再実行します。指定した規模の探索に対する検証です。昇格の判定には前向き評価だけを使います。
 
-一度評価したホールドアウトより前の履歴は、以後の探索の特徴量と評価対象から除外します。探索を再開するには、その後に48回以上の連続データが必要です。旧版の評価は SQLite に残り、現在の順位表は walk-v4 の評価から作成します。進化探索の親は同一設定で完了済みの候補から8候補ごとの境界で選びます。ワーカー数や1回の実行予算を変えても候補列は維持されます。
+一度評価したホールドアウトより前の履歴は、以後の探索の特徴量と評価対象から除外します。探索を再開するには、その後に48回以上の連続データが必要です。旧版の評価は SQLite に残り、現在の順位表は walk-v5 の評価から作成します。進化探索の親は同一設定で完了済みの候補から8候補ごとの境界で選びます。ワーカー数や1回の実行予算を変えても候補列は維持されます。
 
 
 ### 本数字の確率評価と SQLite バックアップ
@@ -363,3 +363,15 @@ CSV の必須ヘッダーは **round,date,n1,n2,n3,n4,n5,n6,bonus** です。日
 
     python -m src.evo_loto.cli --db evo-loto.sqlite3 system backup --output evo-loto-backup.sqlite3
     python -m src.evo_loto.cli --db evo-loto-backup.sqlite3 system doctor
+
+
+### 探索方式
+
+既定の coverage に加え、grid、random、beam を選択できます。再開時は同じ方式・シード・分野を指定します。研究の手動ワークフローでは **search_strategy** で選択できます。
+
+    python -m src.evo_loto.cli research plan --strategy grid
+    python -m src.evo_loto.cli research run --strategy grid --domain lattice --budget 24
+    python -m src.evo_loto.cli research resume --strategy grid --domain lattice --budget 24
+    python -m src.evo_loto.cli experiment negative-control --strategy beam --budget 12 --replicates 19
+
+grid は定義済みの有限グリッドを順番に調べます。全分野では26,694候補で、位置を扱う特徴量は2〜22列と14配置を対象に含めます。random はシードとカーソルから候補を抽出し、beam は直前の8候補のうち評価上位の最大4候補から近傍を探索します。週報は探索方式別の生成・評価件数を表示します。候補総数は数学的探索空間全体を表すものではありません。

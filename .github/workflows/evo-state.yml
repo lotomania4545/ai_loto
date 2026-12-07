@@ -8,6 +8,9 @@ on:
       research_domain:
         type: string
         default: all
+      search_strategy:
+        type: string
+        default: coverage
       search_budget:
         type: number
         default: 24
@@ -44,6 +47,7 @@ jobs:
       - name: Run and persist state
         env:
           EVO_ACTION: ${{ inputs.action }}
+          EVO_STRATEGY: ${{ inputs.search_strategy }}
           EVO_DOMAIN: ${{ inputs.research_domain }}
           EVO_BUDGET: ${{ inputs.search_budget }}
           EVO_MINUTES: ${{ inputs.max_runtime_minutes }}
