@@ -25,7 +25,10 @@ def parser():
         return {action: nested.add_parser(action) for action in actions}
 
     data = add("data", ("update", "validate"))
-    data["update"].add_argument("--source", default=os.getenv("EVO_CSV_SOURCE"))
+    data["update"].add_argument(
+        "--source", default=os.getenv("EVO_DATA_SOURCE") or os.getenv("EVO_CSV_SOURCE"),
+        help="local CSV, HTTPS CSV or lotto-data-hub",
+    )
     data["update"].add_argument("--verify", default=os.getenv("EVO_VERIFY_SOURCE"))
     methods = add("research", ("plan", "run", "resume", "status", "benchmark"))
     methods["benchmark"].add_argument("--seed", type=int, default=0)
@@ -101,7 +104,7 @@ def dispatch(db, args):
             return {"initialized": True}
         case ("data", "update"):
             if not args.source:
-                raise ValueError("CSV source required")
+                raise ValueError("data source required")
             result = ingest(db, args.source, args.verify)
             result["settled"] = settle(db)
             return result

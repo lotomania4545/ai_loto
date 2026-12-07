@@ -52,6 +52,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           EVO_PREDICTION_DEADLINE: ${{ inputs.deadline }}
           EVO_CUTOFF: ${{ vars.EVO_CUTOFF }}
+          EVO_DATA_SOURCE: ${{ vars.EVO_DATA_SOURCE }}
           EVO_CSV_SOURCE: ${{ vars.EVO_CSV_SOURCE }}
           EVO_VERIFY_SOURCE: ${{ vars.EVO_VERIFY_SOURCE }}
         run: bash scripts/evo-state.sh

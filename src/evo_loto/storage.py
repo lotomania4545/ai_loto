@@ -11,6 +11,9 @@ from urllib.request import HTTPRedirectHandler, build_opener
 from src.utils.helpers import validate_numbers
 
 
+LOTTO_DATA_HUB = "https://raw.githubusercontent.com/tk030-lotto/lotto-data-hub/main/data/loto6.json"
+
+
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
@@ -70,16 +73,16 @@ def read_source(source):
     if source.startswith("https://"):
         url = urlsplit(source)
         if not url.hostname or url.username or url.password or url.query or url.fragment:
-            raise ValueError("HTTPS CSV URL must have no credentials, query or fragment")
+            raise ValueError("HTTPS data URL must have no credentials, query or fragment")
         stream = build_opener(NoRedirect).open(source, timeout=20)
     elif "://" in source:
-        raise ValueError("only a local file or HTTPS CSV is supported")
+        raise ValueError("only a local file or HTTPS data URL is supported")
     else:
         stream = open(source, "rb")
     with stream:
         content = stream.read(limit + 1)
     if len(content) > limit:
-        raise ValueError("CSV exceeds 8 MiB")
+        raise ValueError("data feed exceeds 8 MiB")
     try:
         return content.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -111,16 +114,50 @@ def version(db):
     return digest(history(db))
 
 
+def hub_rows(content):
+    """Adapt the Lotto Data Hub full-history JSON contract to normalized CSV fields."""
+    records = json.loads(content)
+    if not isinstance(records, list) or not records:
+        raise ValueError("lotto-data-hub must contain a nonempty array of draws")
+    rows = []
+    draws: list[tuple] = []
+    for item in records:
+        if not isinstance(item, dict):
+            raise ValueError("lotto-data-hub draw must be an object")
+        draw, day = item.get("round"), item.get("date")
+        numbers, bonus = item.get("numbers"), item.get("bonus")
+        if (type(draw) is not int or not isinstance(day, str)
+                or not isinstance(numbers, list) or len(numbers) != 6
+                or not isinstance(bonus, list) or len(bonus) != 1
+                or any(type(n) is not int for n in numbers + bonus)):
+            raise ValueError("invalid lotto-data-hub draw schema")
+        row = {"round": draw, "date": day, "bonus": bonus[0]}
+        row.update({f"n{i}": n for i, n in enumerate(numbers, 1)})
+        draws.append(normalize(row))
+        rows.append(row)
+    draws.sort(key=lambda draw: draw[0])
+    if draws[0][0] != 1 or validate_history(draws):
+        raise ValueError("lotto-data-hub history must start at round 1 and be continuous")
+    return rows
+
+
 def ingest(db, source, verification=None):
     required = {"round", "date", "bonus", *(f"n{i}" for i in range(1, 7))}
 
     def rows(location):
-        reader = csv.DictReader(io.StringIO(read_source(location)))
+        content = read_source(location)
+        if location == LOTTO_DATA_HUB:
+            return hub_rows(content)
+        reader = csv.DictReader(io.StringIO(content))
         fields = reader.fieldnames or []
         if not required.issubset(fields) or len(fields) != len(set(fields)):
             raise ValueError("CSV header must include round,date,n1..n6,bonus")
         return list(reader)
 
+    if source == "lotto-data-hub":
+        source = LOTTO_DATA_HUB
+    if verification == "lotto-data-hub":
+        verification = LOTTO_DATA_HUB
     supplied = rows(source)
     reference: dict[int, tuple] = {}
     if verification:
@@ -141,9 +178,13 @@ def ingest(db, source, verification=None):
                 if verification and (draw not in reference or reference[draw][:4] != record[:4]):
                     raise ValueError("missing or different verification record")
                 checksum = digest(record)
-                existing = db.execute("SELECT checksum FROM draws WHERE round=?", (draw,)).fetchone()
-                if existing and existing[0] != checksum:
-                    raise ValueError("conflicts with stored round")
+                existing = db.execute(
+                    "SELECT day, numbers, bonus, checksum FROM draws WHERE round=?", (draw,)
+                ).fetchone()
+                if existing and existing[3] != checksum:
+                    # The hub omits prize fields. Matching draws must keep existing prize data.
+                    if source != LOTTO_DATA_HUB or existing[:3] != (day, canonical(numbers), bonus):
+                        raise ValueError("conflicts with stored round")
                 changed = db.execute(
                     "INSERT OR IGNORE INTO draws VALUES (?,?,?,?,?,?,?,?)",
                     (draw, day, canonical(numbers), bonus, canonical(prizes),

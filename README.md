@@ -317,7 +317,7 @@ lotomania4545
 Python 3.12 のリポジトリルートから標準ライブラリだけで実行できます。
 
     python -m src.evo_loto.cli init
-    python -m src.evo_loto.cli data update --source ./loto6.csv --verify ./official-normalized.csv
+    python -m src.evo_loto.cli data update --source lotto-data-hub
     python -m src.evo_loto.cli data validate
     python -m src.evo_loto.cli research run --budget 24 --workers 2
     python -m src.evo_loto.cli research resume --budget 24 --workers 2
@@ -325,12 +325,20 @@ Python 3.12 のリポジトリルートから標準ライブラリだけで実�
 
 CSV の必須ヘッダーは **round,date,n1,n2,n3,n4,n5,n6,bonus** です。日付は ISO 形式です。winners1〜winners5、prize1〜prize5、carryover は整数または空欄です。本数字は集合として保存します。ローカルファイルとリダイレクトなしの HTTPS CSV が使用できます。LAT とみずほ銀行の利用条件・形式は未確認です。公式照合には公式情報から整形した CSV が必要です。
 
+### 代替データ源
+
+**lotto-data-hub** は GitHub で公開しているロト6の履歴 JSON を取得します。回号、抽選日、本数字とボーナス数字を取り込み、欠番・重複回・形式異常がある配信は取り込み前に拒否します。賞金・当選口数・キャリーオーバーは配信に含まれず、既存の賞金情報は保持されます。取り込み時に既存記録と当選結果が異なる場合は隔離します。 [公開データとライセンス](https://github.com/tk030-lotto/lotto-data-hub)
+
+配信リポジトリは MIT ライセンスを掲載しています。元データ提供元の再配布条件とみずほ銀行による公式照合は未確認です。公開状態ブランチへの履歴の再掲載は、運用前にデータの利用条件を確認してください。既存の CSV 取り込みと照合も使えます。
+
+    python -m src.evo_loto.cli data update --source ./loto6.csv --verify ./official-normalized.csv
+
 ### GitHub からの操作
 
 状態保存と定期ジョブは初期状態で無効です。Actions 無料枠とデータ公開条件を確認してから、Actions Variables の **ENABLE_EVO_STATE_WRITES** を true にしてください。既定ブランチの Actions → **EVO-Loto manual control** → **Run workflow** から操作できます。定期実行は **ENABLE_EVO_SCHEDULES**、定期研究・進化はさらに **ENABLE_SCHEDULED_RESEARCH** を使用します。
 
 状態と REPORT.md は **evo-state** ブランチに保存します。研究の再開には同じデータ版、シード、分野を使用します。ローカルでは最後にコミットしたバッチから、Actions のキャンセル後は最後に push できた状態から再開します。
 
-データ更新の **EVO_CSV_SOURCE** と照合の **EVO_VERIFY_SOURCE** には確認済み CSV を指定します。予測には対象回の当日（日本時間）の ISO 8601 締切、または定期実行用の **EVO_CUTOFF**（日本時間 HH:MM:SS）が必要です。休日変更、直前回の取り込み、実際の発表日程を確認して運用してください。
+データ更新で代替配信を選ぶには **EVO_DATA_SOURCE** を **lotto-data-hub** に設定します。既存の CSV 設定 **EVO_CSV_SOURCE** は **EVO_DATA_SOURCE** が未設定のときに使います。照合用 **EVO_VERIFY_SOURCE** には確認済み CSV を指定できます。予測には対象回の当日（日本時間）の ISO 8601 締切、または定期実行用の **EVO_CUTOFF**（日本時間 HH:MM:SS）が必要です。休日変更、直前回の取り込み、実際の発表日程を確認して運用してください。
 
 実装別の状態と次回開始地点は [進捗](docs/PROGRESS.md) と [引き継ぎ](docs/HANDOVER.md) に記載しています。

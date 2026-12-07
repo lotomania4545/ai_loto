@@ -1,0 +1,55 @@
+import json
+from contextlib import closing
+from unittest.mock import patch
+
+import pytest
+
+from src.evo_loto.storage import LOTTO_DATA_HUB, connect, history, ingest
+
+
+def record(draw=1, day="2000-10-05"):
+    return {"round": draw, "date": day, "numbers": [7, 4, 2, 8, 12, 1], "bonus": [43]}
+
+
+def test_hub_ingest_is_idempotent_and_keeps_existing_prize(tmp_path):
+    path = tmp_path / "prizes.csv"
+    path.write_text("round,date,n1,n2,n3,n4,n5,n6,bonus,prize1\n"
+                    "1,2000-10-05,1,2,4,7,8,12,43,1000\n", encoding="utf-8")
+    feed = json.dumps([record(2, "2000-10-12"), record()])
+    with closing(connect(":memory:")) as db:
+        ingest(db, str(path))
+        with patch("src.evo_loto.storage.read_source", return_value=feed) as load:
+            assert ingest(db, "lotto-data-hub")["inserted"] == 1
+            repeat = ingest(db, "lotto-data-hub")
+        load.assert_called_with(LOTTO_DATA_HUB)
+        assert repeat["inserted"] == repeat["rejected"] == 0
+        assert history(db)[0][4]["prize1"] == 1000
+        assert history(db)[1][4]["prize1"] is None
+        assert db.execute("SELECT source FROM draws WHERE round=2").fetchone() == (LOTTO_DATA_HUB,)
+
+
+@pytest.mark.parametrize("records", [
+    [record(2)],
+    [record(), record(3, "2000-10-19")],
+    [record(), record(2)],
+    [record(), record()],
+    [{**record(), "bonus": [True]}],
+    [{**record(), "bonus": [1]}],
+])
+def test_invalid_hub_snapshot_is_not_partially_imported(records):
+    with closing(connect(":memory:")) as db:
+        with patch("src.evo_loto.storage.read_source", return_value=json.dumps(records)):
+            with pytest.raises(ValueError):
+                ingest(db, "lotto-data-hub")
+        assert history(db) == []
+        assert db.execute("SELECT COUNT(*) FROM imports").fetchone() == (0,)
+
+
+def test_hub_does_not_overwrite_conflicting_existing_result():
+    with closing(connect(":memory:")) as db:
+        with patch("src.evo_loto.storage.read_source") as load:
+            load.return_value = json.dumps([record()])
+            ingest(db, "lotto-data-hub")
+            load.return_value = json.dumps([{**record(), "bonus": [42]}])
+            assert ingest(db, "lotto-data-hub")["rejected"] == 1
+        assert history(db)[0][3] == 43
