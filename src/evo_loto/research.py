@@ -11,6 +11,7 @@ from itertools import repeat
 from pathlib import Path
 
 from .evaluation import adjust, walk_forward
+from .halving import ALLOCATIONS, evaluate_rung, full_evaluation, next_rung, save_rung
 from .mathematics import DOMAINS
 from .models import Hypothesis, Model
 from .search_spaces import STRATEGIES, candidate, grid_size
@@ -35,22 +36,25 @@ def evaluate_candidate(spec, draws, seed):
     screen = walk_forward(model, draws, stop - 12, stop, seed, replicates=19, calibration=False)
     metrics = {"stage": "screened_out", "screen": screen}
     if screen["mean"] >= 0.5:
-        start = max(16, stop - 64)
-        metrics = {"stage": "walk_forward", **walk_forward(model, draws, start, stop, seed)}
-        metrics["fitness"] = (metrics["excess"] - 0.25 * metrics["stability"]
-                              + 0.2 * metrics["rates"]["5"] - 0.005 * model.get_complexity())
+        metrics = full_evaluation(model, draws, seed)
     return metrics, time.monotonic() - started
 
 
 def ranking(db, data_version, limit=10):
     rows = db.execute(
-        "SELECT hypothesis, metrics, seconds FROM trials WHERE version=? AND metrics IS NOT NULL "
-        "AND json_extract(scope, '$[0]')=? ORDER BY scope, cursor",
+        "SELECT t.hypothesis, t.metrics, t.seconds + COALESCE((SELECT SUM(r.seconds) "
+        "FROM halving_rungs r WHERE r.version=t.version AND r.scope=t.scope AND r.cursor=t.cursor),0) "
+        "FROM trials t WHERE t.version=? AND t.metrics IS NOT NULL "
+        "AND json_extract(t.scope, '$[0]')=? ORDER BY t.scope, t.cursor",
         (data_version, PROTOCOL))
     distinct: dict[str, tuple] = {}
     for spec, metrics, seconds in rows:
         model = json.loads(spec)
-        distinct.setdefault(model["hypothesis_id"], (model, json.loads(metrics), seconds))
+        result = json.loads(metrics)
+        identifier = model["hypothesis_id"]
+        previous = distinct.get(identifier)
+        if previous is None or (previous[1]["stage"] != "walk_forward" and result["stage"] == "walk_forward"):
+            distinct[identifier] = (model, result, seconds)
     evaluated = list(distinct.values())
     tested = [entry for entry in evaluated if entry[1]["stage"] == "walk_forward"]
     correction = adjust([m["p_mc_unadjusted"] if m["stage"] == "walk_forward" else 1.
@@ -83,10 +87,10 @@ def stop_worker_when_parent_exits():
 
 
 def run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False,
-        monthly_minutes=60, storage_mb=64, stop_requested=None, strategy="coverage"):
+        monthly_minutes=60, storage_mb=64, stop_requested=None, strategy="coverage", allocation="fixed"):
     path = db.execute("PRAGMA database_list").fetchone()[2]
     arguments = (db, seed, domain, budget, minutes, workers, evolve, monthly_minutes, storage_mb,
-                 stop_requested, strategy)
+                 stop_requested, strategy, allocation)
     if not path:
         return _run(*arguments)
     with Path(path + ".research.lock").open("a") as lock:
@@ -98,7 +102,7 @@ def run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False,
 
 
 def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False,
-        monthly_minutes=60, storage_mb=64, stop_requested=None, strategy="coverage"):
+        monthly_minutes=60, storage_mb=64, stop_requested=None, strategy="coverage", allocation="fixed"):
     if (domain not in (*DOMAINS, "all") or not 1 <= budget <= 500
             or not 1 <= minutes <= 20 or not 1 <= workers <= 4
             or not 0 <= seed < 2**32 or not 1 <= monthly_minutes <= 600
@@ -106,6 +110,8 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
         raise ValueError("invalid domain, seed or research budget")
     if strategy not in STRATEGIES or (evolve and strategy != "coverage"):
         raise ValueError("choose a supported strategy; evolve uses coverage")
+    if allocation not in ALLOCATIONS:
+        raise ValueError("unknown evaluation allocation")
     all_draws = history(db)
     eligible = eligible_history(db, all_draws)
     if len(eligible) < 48 or validate_history(eligible):
@@ -114,12 +120,14 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
     # forecasts provide independent evidence for this adaptive procedure.
     draws = eligible[:-16]
     data_version = digest(all_draws)
-    scope = canonical([PROTOCOL, seed, domain, evolve, strategy])
+    parts = [PROTOCOL, seed, domain, evolve, strategy]
+    if allocation != "fixed":
+        parts.append(allocation)
+    scope = canonical(parts)
     row = db.execute("SELECT MAX(cursor) FROM trials WHERE version=? AND scope=?",
                      (data_version, scope)).fetchone()
     cursor = 0 if row[0] is None else row[0] + 1
     theoretical = grid_size(domain) if strategy == "grid" else None
-    month = now()[:7]
     deadline = time.monotonic() + 60 * minutes
     processed = 0
     reason = "candidate_budget"
@@ -128,17 +136,32 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
                                 initializer=stop_worker_when_parent_exits)
             if workers > 1 else None)
     try:
-        while processed < budget:
+        while allocation == "halving" or processed < budget:
             if stop_requested and stop_requested():
                 reason = "interrupted"
                 break
-            consumed = db.execute("SELECT COALESCE(SUM(seconds),0) FROM trials WHERE month=?",
-                                  (month,)).fetchone()[0]
+            month = now()[:7]
+            consumed = db.execute(
+                "SELECT COALESCE((SELECT SUM(seconds) FROM trials WHERE month=?),0) + "
+                "COALESCE((SELECT SUM(seconds) FROM halving_rungs WHERE month=?),0)",
+                (month, month)).fetchone()[0]
             pages = db.execute("PRAGMA page_count").fetchone()[0]
             page_size = db.execute("PRAGMA page_size").fetchone()[0]
             if (time.monotonic() >= deadline or consumed >= monthly_minutes * 60
                     or pages * page_size >= storage_mb * 1024**2):
                 reason = "resource_budget"
+                break
+            if allocation == "halving" and cursor and (cursor % GENERATION_SIZE == 0 or cursor == theoretical):
+                cohort_start = (cursor - 1) // GENERATION_SIZE * GENERATION_SIZE
+                rung, work = next_rung(db, data_version, scope, cohort_start, cursor)
+                if work:
+                    entries = work[:workers]
+                    specs = [entry.hypothesis for entry in entries]
+                    results = (pool.map(evaluate_rung, specs, repeat(draws), repeat(seed), repeat(rung))
+                               if pool else (evaluate_rung(spec, draws, seed, rung) for spec in specs))
+                    save_rung(db, data_version, scope, rung, entries, list(results), month)
+                    continue
+            if processed >= budget:
                 break
             boundary = cursor - cursor % GENERATION_SIZE
             batch = min(workers, budget - processed, boundary + GENERATION_SIZE - cursor)
@@ -160,17 +183,13 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
                     (data_version, scope, identifier)).fetchone()
                 if not prior:
                     pending.setdefault(identifier, spec)
-            if pool:
-                results = pool.map(evaluate_candidate, pending.values(), repeat(draws), repeat(seed))
+            if allocation == "halving":
+                results = (pool.map(evaluate_rung, pending.values(), repeat(draws), repeat(seed), repeat(0))
+                           if pool else (evaluate_rung(spec, draws, seed, 0) for spec in pending.values()))
             else:
-                results = (evaluate_candidate(spec, draws, seed) for spec in pending.values())
-            try:
-                evaluated = dict(zip(pending, results, strict=True))
-            except BrokenProcessPool:
-                if not stop_requested or not stop_requested():
-                    raise
-                reason = "interrupted"
-                break
+                results = (pool.map(evaluate_candidate, pending.values(), repeat(draws), repeat(seed))
+                           if pool else (evaluate_candidate(spec, draws, seed) for spec in pending.values()))
+            evaluated = dict(zip(pending, results, strict=True))
             with db:
                 for offset, spec in enumerate(candidates):
                     metrics, seconds = evaluated.pop(spec.hypothesis_id, (None, 0.))
@@ -180,13 +199,17 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
                                 seconds, month))
             cursor += batch
             processed += batch
+    except BrokenProcessPool:
+        if not stop_requested or not stop_requested():
+            raise
+        reason = "interrupted"
     finally:
         if pool:
             pool.shutdown(cancel_futures=True)
     if theoretical == cursor and reason == "candidate_budget":
         reason = "space_exhausted"
     return {"version": data_version, "cursor": cursor, "processed": processed, "stop": reason,
-            "strategy": strategy, "theoretical_candidates": theoretical}
+            "strategy": strategy, "allocation": allocation, "theoretical_candidates": theoretical}
 
 
 def status(db):
@@ -202,9 +225,12 @@ def status(db):
                   for strategy, count, measured in db.execute(
                       "SELECT COALESCE(json_extract(scope, '$[4]'), 'coverage'), "
                       "COUNT(*), COUNT(metrics) FROM trials GROUP BY 1")}
+    rung_counts = dict(db.execute("SELECT rung,COUNT(*) FROM halving_rungs GROUP BY rung"))
+    halving_seconds = db.execute("SELECT COALESCE(SUM(seconds),0) FROM halving_rungs").fetchone()[0]
     return {"generated": generated, "unique": unique, "evaluated": tested, "walk_forward": full,
+            "halving_rungs": rung_counts,
             "strategies": strategies,
-            "worker_seconds": seconds, "domains": domains}
+            "worker_seconds": seconds + halving_seconds, "domains": domains}
 
 
 def evaluate_holdout(db, seed=0):
@@ -222,7 +248,7 @@ def evaluate_holdout(db, seed=0):
             raise ValueError("holdout overlaps a previously evaluated range")
         for payload, in db.execute("SELECT metrics FROM trials WHERE metrics IS NOT NULL"):
             metrics = json.loads(payload)
-            evaluation = metrics["screen"] if metrics["stage"] == "screened_out" else metrics
+            evaluation = metrics if metrics["stage"] == "walk_forward" else metrics["screen"]
             if evaluation["start_round"] <= end and evaluation["end_round"] >= start:
                 raise ValueError("holdout overlaps an earlier research range")
         data_version = digest(draws)

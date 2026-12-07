@@ -57,7 +57,7 @@ case "$EVO_ACTION" in
       batch=$((remaining < 24 ? remaining : 24))
       time_left=$(((deadline - SECONDS + 59) / 60))
       result=$("${cli[@]}" "$group" "$operation" --domain "${EVO_DOMAIN:-all}" \
-        --budget "$batch" --minutes "$time_left" \
+        --budget "$batch" --minutes "$time_left" --allocation "${EVO_ALLOCATION:-fixed}" \
         --workers "${EVO_WORKERS:-1}" --seed "${EVO_SEED:-0}" "${extra[@]}" "${strategy[@]}")
       printf '%s\n' "$result"
       if [[ ${DRY_RUN:-false} == true ]]; then exit 0; fi

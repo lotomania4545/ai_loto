@@ -375,3 +375,13 @@ CSV の必須ヘッダーは **round,date,n1,n2,n3,n4,n5,n6,bonus** です。日
     python -m src.evo_loto.cli experiment negative-control --strategy beam --budget 12 --replicates 19
 
 grid は定義済みの有限グリッドを順番に調べます。全分野では26,694候補で、位置を扱う特徴量は2〜22列と14配置を対象に含めます。random はシードとカーソルから候補を抽出し、beam は直前の8候補のうち評価上位の最大4候補から近傍を探索します。週報は探索方式別の生成・評価件数を表示します。候補総数は数学的探索空間全体を表すものではありません。
+
+### 評価予算の段階配分
+
+Successive Halving は各8候補を直近8回で評価し、上位半分を12回で再評価します。さらに上位半分に最大64回のウォークフォワード評価と確率校正を割り当てます。通過判定は平均一致数で、同点時はモデルID順です。途中の評価は SQLite に保存され、次回は同じ配分条件で再開できます。
+
+    python -m src.evo_loto.cli research run --strategy grid --allocation halving --budget 16
+    python -m src.evo_loto.cli research resume --strategy grid --allocation halving --budget 16
+    python -m src.evo_loto.cli experiment negative-control --strategy grid --allocation halving --budget 16
+
+手動 Actions では **search_strategy** から **grid-halving** などを選択します。負の対照で Halving を使う場合は、候補予算を8の倍数にします。通常の研究では途中の候補数も指定でき、未完の8候補グループは次回に引き継ぎます。

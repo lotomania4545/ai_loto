@@ -47,6 +47,12 @@ def connect(path):
             metrics TEXT, seconds REAL, month TEXT,
             PRIMARY KEY(version, scope, cursor));
         CREATE INDEX IF NOT EXISTS trials_model ON trials(version, model_id);
+        CREATE TABLE IF NOT EXISTS halving_rungs (
+            version TEXT NOT NULL, scope TEXT NOT NULL, cursor INTEGER NOT NULL,
+            rung INTEGER NOT NULL CHECK(rung IN (1,2)), metrics TEXT NOT NULL,
+            seconds REAL NOT NULL, month TEXT NOT NULL,
+            PRIMARY KEY(version, scope, cursor, rung));
+        CREATE INDEX IF NOT EXISTS halving_rungs_month ON halving_rungs(month);
         CREATE TABLE IF NOT EXISTS forecasts (
             round INTEGER PRIMARY KEY, created_at TEXT NOT NULL, payload TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS outcomes (

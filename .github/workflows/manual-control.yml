@@ -11,7 +11,7 @@ on:
         default: all
       search_strategy:
         type: choice
-        options: [coverage, grid, random, beam]
+        options: [coverage, grid, random, beam, coverage-halving, grid-halving, random-halving, beam-halving]
         default: coverage
       search_budget:
         type: number
@@ -42,7 +42,11 @@ jobs:
     with:
       action: ${{ inputs.action == 'research' && inputs.resume && 'resume' || inputs.action }}
       research_domain: ${{ inputs.research_domain }}
-      search_strategy: ${{ inputs.search_strategy }}
+      search_strategy: >-
+        ${{ startsWith(inputs.search_strategy, 'grid') && 'grid' ||
+            startsWith(inputs.search_strategy, 'random') && 'random' ||
+            startsWith(inputs.search_strategy, 'beam') && 'beam' || 'coverage' }}
+      evaluation_allocation: ${{ endsWith(inputs.search_strategy, '-halving') && 'halving' || 'fixed' }}
       search_budget: ${{ inputs.search_budget }}
       max_runtime_minutes: ${{ inputs.max_runtime_minutes }}
       parallel_workers: ${{ inputs.parallel_workers }}

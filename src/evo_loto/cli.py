@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import champion, research
 from .experiments import negative_control
+from .halving import ALLOCATIONS
 from .evaluation import null_distribution
 from .mathematics import DOMAINS
 from .prediction import line_notify, predict, settle
@@ -57,6 +58,7 @@ def parser():
     methods["benchmark"].add_argument("--seed", type=int, default=0)
     methods["plan"].add_argument("--domain", choices=("all", *DOMAINS), default="all")
     methods["plan"].add_argument("--strategy", choices=STRATEGIES, default="coverage")
+    methods["plan"].add_argument("--allocation", choices=ALLOCATIONS, default="fixed")
     methods.update({"evolve": add("evolve", ("run",))["run"]})
     for method in ("run", "resume", "evolve"):
         command = methods[method]
@@ -68,6 +70,7 @@ def parser():
         command.add_argument("--monthly-minutes", type=int, default=60)
         command.add_argument("--storage-mb", type=int, default=64)
         command.add_argument("--dry-run", action="store_true")
+        command.add_argument("--allocation", choices=ALLOCATIONS, default="fixed")
         if method != "evolve":
             command.add_argument("--strategy", choices=STRATEGIES, default="coverage")
     add("evaluate", ("run", "holdout"))["holdout"].add_argument("--seed", type=int, default=0)
@@ -77,6 +80,7 @@ def parser():
     control.add_argument("--seed", type=int, default=0)
     control.add_argument("--evolve", action="store_true")
     control.add_argument("--strategy", choices=STRATEGIES, default="coverage")
+    control.add_argument("--allocation", choices=ALLOCATIONS, default="fixed")
     add("models", ("rank", "champion"))
     forecast = commands.add_parser("predict")
     forecast.add_argument("--deadline", default=os.getenv("EVO_PREDICTION_DEADLINE"))
@@ -105,6 +109,10 @@ def report(db, output):
     rows.extend(["", "## 探索方式別の候補件数", ""])
     for strategy, counts in summary["strategies"].items():
         rows.append(f"- {strategy} 生成 {counts['generated']}件、評価 {counts['evaluated']}件")
+    if summary["halving_rungs"]:
+        rungs = summary["halving_rungs"]
+        rows.append(f"- Successive Halving の追加評価。12回評価 {rungs.get(1, 0)}件、"
+                    f"最終評価 {rungs.get(2, 0)}件")
     rows.extend(["", "## 探索期間のモデル成績", "",
                  "| ID | 数学分野 | 評価回 | 平均一致 | 3+ | 4+ | 5+ | 6 | 回収率 |",
                  "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"])
@@ -155,7 +163,7 @@ def report(db, output):
     if latest:
         control = json.loads(latest[0])
         rows.extend(["", "## 探索の負の対照", "",
-                     f"- {control.get('strategy', 'coverage')}、模擬履歴 {control['simulated_searches']}件、"
+                     f"- {control.get('strategy', 'coverage')} / {control.get('allocation', 'fixed')}、模擬履歴 {control['simulated_searches']}件、"
                      f"各{control['candidates_per_search']}候補、Monte Carlo p={control['p_mc']:.3f}"])
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("\n".join(rows) + "\n", encoding="utf-8")
@@ -180,6 +188,7 @@ def dispatch(db, args):
         case ("research", "plan"):
             return {"domains": research.status(db)["domains"], "requested": args.domain,
                     "layouts": 14, "widths": list(range(2, 23)), "strategy": args.strategy,
+                    "allocation": args.allocation,
                     "theoretical_candidates": grid_size(args.domain) if args.strategy == "grid" else None}
         case ("research", "benchmark"):
             from .models import generate
@@ -192,15 +201,17 @@ def dispatch(db, args):
         case ("research" | "evolve", "run" | "resume"):
             strategy = getattr(args, "strategy", "coverage")
             if args.dry_run:
-                return {"dry_run": True, "domain": args.domain, "budget": args.budget, "strategy": strategy}
+                return {"dry_run": True, "domain": args.domain, "budget": args.budget,
+                        "strategy": strategy, "allocation": args.allocation}
             with research_signals() as stop_requested:
                 return research.run(db, args.seed, args.domain, args.budget, args.minutes, args.workers,
                                     group == "evolve", args.monthly_minutes, args.storage_mb,
-                                    stop_requested, strategy)
+                                    stop_requested, strategy, args.allocation)
         case ("models", "champion"):
             return champion.status(db)
         case ("experiment", "negative-control"):
-            return negative_control(db, args.budget, args.replicates, args.seed, args.evolve, args.strategy)
+            return negative_control(db, args.budget, args.replicates, args.seed, args.evolve, args.strategy,
+                                    args.allocation)
         case ("models", "rank"):
             return {"ranking": research.ranking(db, version(db))}
         case ("evaluate", "holdout"):

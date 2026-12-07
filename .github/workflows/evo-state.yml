@@ -11,6 +11,9 @@ on:
       search_strategy:
         type: string
         default: coverage
+      evaluation_allocation:
+        type: string
+        default: fixed
       search_budget:
         type: number
         default: 24
@@ -47,6 +50,7 @@ jobs:
       - name: Run and persist state
         env:
           EVO_ACTION: ${{ inputs.action }}
+          EVO_ALLOCATION: ${{ inputs.evaluation_allocation }}
           EVO_STRATEGY: ${{ inputs.search_strategy }}
           EVO_DOMAIN: ${{ inputs.research_domain }}
           EVO_BUDGET: ${{ inputs.search_budget }}
