@@ -1,8 +1,12 @@
 """Deterministic checkpoints, bounded worker batches and research ranking."""
 import fcntl
 import json
+import multiprocessing
+import os
+import threading
 import time
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from itertools import repeat
 from pathlib import Path
 
@@ -11,7 +15,8 @@ from .mathematics import DOMAINS
 from .models import Hypothesis, Model, generate
 from .storage import canonical, digest, history, now, validate_history
 
-PROTOCOL = "walk-v3"
+PROTOCOL = "walk-v4"
+GENERATION_SIZE = 8
 
 
 def eligible_history(db, draws):
@@ -39,9 +44,13 @@ def evaluate_candidate(spec, draws, seed):
 def ranking(db, data_version, limit=10):
     rows = db.execute(
         "SELECT hypothesis, metrics, seconds FROM trials WHERE version=? AND metrics IS NOT NULL "
-        "AND json_extract(scope, '$[0]')=?",
+        "AND json_extract(scope, '$[0]')=? ORDER BY scope, cursor",
         (data_version, PROTOCOL))
-    evaluated = [(json.loads(spec), json.loads(metrics), seconds) for spec, metrics, seconds in rows]
+    distinct: dict[str, tuple] = {}
+    for spec, metrics, seconds in rows:
+        model = json.loads(spec)
+        distinct.setdefault(model["hypothesis_id"], (model, json.loads(metrics), seconds))
+    evaluated = list(distinct.values())
     tested = [entry for entry in evaluated if entry[1]["stage"] == "walk_forward"]
     correction = adjust([m["p_mc_unadjusted"] if m["stage"] == "walk_forward" else 1.
                          for _, m, _ in evaluated])
@@ -52,10 +61,31 @@ def ranking(db, data_version, limit=10):
                                             item[0]["hypothesis_id"]))[:limit]
 
 
+def generation_parents(db, version, scope, boundary):
+    rows = db.execute(
+        "SELECT hypothesis FROM trials WHERE version=? AND scope=? AND cursor<? "
+        "AND json_extract(metrics, '$.stage')='walk_forward' "
+        "ORDER BY json_extract(metrics, '$.fitness') DESC, model_id LIMIT 4",
+        (version, scope, boundary),
+    )
+    return tuple(Model.deserialize(json.loads(spec)).spec for spec, in rows)
+
+
+def stop_worker_when_parent_exits():
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+        def watch():
+            parent.join()
+            os._exit(1)
+
+        threading.Thread(target=watch, daemon=True).start()
+
+
 def run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False,
-        monthly_minutes=60, storage_mb=64):
+        monthly_minutes=60, storage_mb=64, stop_requested=None):
     path = db.execute("PRAGMA database_list").fetchone()[2]
-    arguments = (db, seed, domain, budget, minutes, workers, evolve, monthly_minutes, storage_mb)
+    arguments = (db, seed, domain, budget, minutes, workers, evolve, monthly_minutes, storage_mb,
+                 stop_requested)
     if not path:
         return _run(*arguments)
     with Path(path + ".research.lock").open("a") as lock:
@@ -67,7 +97,7 @@ def run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False,
 
 
 def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False,
-        monthly_minutes=60, storage_mb=64):
+        monthly_minutes=60, storage_mb=64, stop_requested=None):
     if (domain not in (*DOMAINS, "all") or not 1 <= budget <= 500
             or not 1 <= minutes <= 20 or not 1 <= workers <= 4
             or not 0 <= seed < 2**32 or not 1 <= monthly_minutes <= 600
@@ -89,9 +119,15 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
     deadline = time.monotonic() + 60 * minutes
     processed = 0
     reason = "candidate_budget"
-    pool = ProcessPoolExecutor(max_workers=workers) if workers > 1 else None
+    # Spawn workers so they cannot inherit the SQLite connection or the database lock.
+    pool = (ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
+                                initializer=stop_worker_when_parent_exits)
+            if workers > 1 else None)
     try:
         while processed < budget:
+            if stop_requested and stop_requested():
+                reason = "interrupted"
+                break
             consumed = db.execute("SELECT COALESCE(SUM(seconds),0) FROM trials WHERE month=?",
                                   (month,)).fetchone()[0]
             pages = db.execute("PRAGMA page_count").fetchone()[0]
@@ -100,25 +136,31 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
                     or pages * page_size >= storage_mb * 1024**2):
                 reason = "resource_budget"
                 break
-            batch = min(workers, budget - processed)
-            parents = tuple(Model.deserialize(s).spec for s, _, _ in ranking(db, data_version, 4)
-                            ) if evolve else ()
+            boundary = cursor - cursor % GENERATION_SIZE
+            batch = min(workers, budget - processed, boundary + GENERATION_SIZE - cursor)
+            parents = generation_parents(db, data_version, scope, boundary) if evolve else ()
             candidates = [generate(seed, cursor + offset, domain, parents, now())
                           for offset in range(batch)]
             pending: dict[str, Hypothesis] = {}
             for spec in candidates:
                 identifier = spec.hypothesis_id
                 prior = db.execute(
-                    "SELECT 1 FROM trials WHERE version=? AND model_id=? AND metrics IS NOT NULL "
-                    "AND json_extract(scope, '$[0]')=?",
-                    (data_version, identifier, PROTOCOL)).fetchone()
+                    "SELECT 1 FROM trials WHERE version=? AND scope=? AND model_id=? "
+                    "AND metrics IS NOT NULL",
+                    (data_version, scope, identifier)).fetchone()
                 if not prior:
                     pending.setdefault(identifier, spec)
             if pool:
                 results = pool.map(evaluate_candidate, pending.values(), repeat(draws), repeat(seed))
             else:
                 results = (evaluate_candidate(spec, draws, seed) for spec in pending.values())
-            evaluated = dict(zip(pending, results, strict=True))
+            try:
+                evaluated = dict(zip(pending, results, strict=True))
+            except BrokenProcessPool:
+                if not stop_requested or not stop_requested():
+                    raise
+                reason = "interrupted"
+                break
             with db:
                 for offset, spec in enumerate(candidates):
                     metrics, seconds = evaluated.pop(spec.hypothesis_id, (None, 0.))

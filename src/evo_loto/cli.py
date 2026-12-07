@@ -2,9 +2,10 @@
 import argparse
 import json
 import os
+import signal
 import sqlite3
 import sys
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from . import champion, research
@@ -13,6 +14,26 @@ from .evaluation import null_distribution
 from .mathematics import DOMAINS
 from .prediction import line_notify, predict, settle
 from .storage import backup, connect, history, ingest, validate_history, version
+
+
+@contextmanager
+def research_signals():
+    interrupted = False
+
+    def stop(_signum, _frame):
+        nonlocal interrupted
+        interrupted = True
+
+    def requested():
+        return interrupted
+
+    signals = (signal.SIGINT, signal.SIGTERM)
+    previous = {sig: signal.signal(sig, stop) for sig in signals}
+    try:
+        yield requested
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 def parser():
@@ -162,8 +183,10 @@ def dispatch(db, args):
         case ("research" | "evolve", "run" | "resume"):
             if args.dry_run:
                 return {"dry_run": True, "domain": args.domain, "budget": args.budget}
-            return research.run(db, args.seed, args.domain, args.budget, args.minutes, args.workers,
-                                group == "evolve", args.monthly_minutes, args.storage_mb)
+            with research_signals() as stop_requested:
+                return research.run(db, args.seed, args.domain, args.budget, args.minutes, args.workers,
+                                    group == "evolve", args.monthly_minutes, args.storage_mb,
+                                    stop_requested)
         case ("models", "champion"):
             return champion.status(db)
         case ("experiment", "negative-control"):
