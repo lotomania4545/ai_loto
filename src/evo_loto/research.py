@@ -295,9 +295,17 @@ def evaluate_holdout(db, seed=0, ensemble_members=0, ensemble_mode="rank", ticke
             if ensemble_mode != "rank" or ticket_policy != "rank":
                 metrics["rank_ensemble"] = walk_forward(
                     Ensemble(members), eligible, start_index, len(eligible), seed, train_window=train_window)
-            if ticket_policy == "pair" and ensemble_mode != "rank":
+            if ticket_policy != "rank" and ensemble_mode != "rank":
                 metrics["same_mode_rank_tickets"] = walk_forward(
                     Ensemble(members, ensemble_mode), eligible, start_index, len(eligible), seed,
+                    train_window=train_window)
+            if ticket_policy in ("triple", "shape"):
+                metrics["same_mode_pair_tickets"] = walk_forward(
+                    Ensemble(members, ensemble_mode, "pair"), eligible, start_index, len(eligible), seed,
+                    train_window=train_window)
+                other = "shape" if ticket_policy == "triple" else "triple"
+                metrics[f"same_mode_{other}_tickets"] = walk_forward(
+                    Ensemble(members, ensemble_mode, other), eligible, start_index, len(eligible), seed,
                     train_window=train_window)
             baseline = walk_forward(Model.deserialize(spec), eligible, start_index, len(eligible), seed,
                                     train_window=train_window)

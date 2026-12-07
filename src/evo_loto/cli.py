@@ -197,6 +197,10 @@ def report(db, output):
             rows.append(f"- 順位アンサンブル {holdout['rank_ensemble']['mean']:.3f}。")
         if "same_mode_rank_tickets" in holdout:
             rows.append(f"- 確率合成・順位方式 {holdout['same_mode_rank_tickets']['mean']:.3f}。")
+        for policy, label in (("pair", "ペア"), ("triple", "3数字共起"), ("shape", "格子図形")):
+            comparison = holdout.get(f"same_mode_{policy}_tickets")
+            if comparison:
+                rows.append(f"- 同じ合成方式・{label} {comparison['mean']:.3f}。")
     latest_nested = db.execute("SELECT payload FROM research_experiments WHERE protocol=? "
                                "ORDER BY created_at DESC LIMIT 1", (NESTED_PROTOCOL,)).fetchone()
     if latest_nested:

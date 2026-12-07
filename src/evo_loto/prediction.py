@@ -58,7 +58,7 @@ def predict(db, deadline, tickets=5, seed=0, dry_run=False, commit=None, ensembl
             if identifier not in fitted:
                 model = load_model(definition)
                 uses_eligible_prefix = (definition["prediction_method"] == PROBABILITY_METHOD
-                                        or definition.get("ticket_policy") == "pair")
+                                        or definition.get("ticket_policy", "rank") != "rank")
                 fitted[identifier] = model.fit(eligible_prefix if uses_eligible_prefix else prior)
             return fitted[identifier]
 

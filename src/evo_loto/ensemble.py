@@ -6,12 +6,12 @@ from .calibration import TRAINING_ROUNDS, RankCalibrator
 from .mathematics import UNIVERSE
 from .models import Model, rank_tickets
 from .storage import canonical, digest
-from .ticket_sets import optimize_tickets
+from .ticket_sets import SET_POLICIES, optimize_tickets
 
 ENSEMBLE_METHOD = "rank-ensemble-v1"
 PROBABILITY_METHOD = "probability-ensemble-v1"
 ENSEMBLE_MODES = ("rank", "probability")
-TICKET_POLICIES = ("rank", "pair")
+TICKET_POLICIES = ("rank", *SET_POLICIES)
 MAX_MEMBERS = 5
 
 
@@ -99,8 +99,8 @@ class Ensemble:
 
     def predict_candidates(self, count=1, *, scores=None):
         values = self.predict_scores() if scores is None else scores
-        if self.ticket_policy == "pair":
-            return optimize_tickets(values, self.history, count)
+        if self.ticket_policy in SET_POLICIES:
+            return optimize_tickets(values, self.history, count, policy=self.ticket_policy)
         return rank_tickets(values, count)
 
     def serialize(self):
