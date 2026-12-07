@@ -10,7 +10,7 @@ from concurrent.futures.process import BrokenProcessPool
 from itertools import repeat
 from pathlib import Path
 
-from .ensemble import Ensemble, validate_size
+from .ensemble import Ensemble, validate_options
 from .evaluation import adjust, walk_forward
 from .halving import ALLOCATIONS, evaluate_rung, full_evaluation, next_rung, save_rung
 from .mathematics import DOMAINS
@@ -256,9 +256,9 @@ def status(db):
             "worker_seconds": seconds + halving_seconds, "domains": domains}
 
 
-def evaluate_holdout(db, seed=0, ensemble_members=0):
+def evaluate_holdout(db, seed=0, ensemble_members=0, ensemble_mode="rank", ticket_policy="rank"):
     """Evaluate a model selected before the reserved range, once."""
-    validate_size(ensemble_members)
+    validate_options(ensemble_members, ensemble_mode, ticket_policy)
     with db:
         db.execute("BEGIN IMMEDIATE")
         draws = history(db)
@@ -286,9 +286,16 @@ def evaluate_holdout(db, seed=0, ensemble_members=0):
         if len(eligible) < 48:
             raise ValueError("holdout requires 48 draws after the last used holdout")
         start_index = len(eligible) - 16
-        model = Ensemble([entry[0] for entry in tested]) if ensemble_members else Model.deserialize(spec)
+        members = [entry[0] for entry in tested]
+        model = Ensemble(members, ensemble_mode, ticket_policy) if ensemble_members else Model.deserialize(spec)
         metrics = walk_forward(model, eligible, start_index, len(eligible), seed)
         if ensemble_members:
+            if ensemble_mode != "rank" or ticket_policy != "rank":
+                metrics["rank_ensemble"] = walk_forward(
+                    Ensemble(members), eligible, start_index, len(eligible), seed)
+            if ticket_policy == "pair" and ensemble_mode != "rank":
+                metrics["same_mode_rank_tickets"] = walk_forward(
+                    Ensemble(members, ensemble_mode), eligible, start_index, len(eligible), seed)
             baseline = walk_forward(Model.deserialize(spec), eligible, start_index, len(eligible), seed)
             metrics["ensemble_definition"] = model.serialize()
             metrics["single_model"] = {"hypothesis_id": spec["hypothesis_id"], "metrics": baseline}

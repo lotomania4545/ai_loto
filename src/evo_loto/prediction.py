@@ -7,14 +7,15 @@ from zoneinfo import ZoneInfo
 
 from . import champion
 from .calibration import CALIBRATION_PROTOCOL, UNIFORM, ProbabilityEvaluation, warm_up
-from .ensemble import Ensemble, load_model, validate_size
+from .ensemble import PROBABILITY_METHOD, Ensemble, load_model, validate_options
 from .evaluation import match_results, random_tickets
 from .research import eligible_history, ranking
 from .storage import canonical, digest, history, now, validate_history
 
 
-def predict(db, deadline, tickets=5, seed=0, dry_run=False, commit=None, ensemble_members=0):
-    validate_size(ensemble_members)
+def predict(db, deadline, tickets=5, seed=0, dry_run=False, commit=None, ensemble_members=0,
+            ensemble_mode="rank", ticket_policy="rank"):
+    validate_options(ensemble_members, ensemble_mode, ticket_policy)
     if not 1 <= tickets <= 20:
         raise ValueError("tickets must be between 1 and 20")
     cutoff = datetime.fromisoformat(deadline)
@@ -40,16 +41,29 @@ def predict(db, deadline, tickets=5, seed=0, dry_run=False, commit=None, ensembl
         data_version = digest(draws)
         ranked = ranking(db, data_version, 10)
         promoted = champion.current(db)
-        ensemble_spec = (Ensemble([entry[0] for entry in ranked[:ensemble_members]]).serialize()
+        ensemble_spec = (Ensemble([entry[0] for entry in ranked[:ensemble_members]], ensemble_mode,
+                                  ticket_policy).serialize()
                          if ensemble_members and len(ranked) >= ensemble_members else None)
         challengers = [(ensemble_spec, {}, 0.), *ranked] if ensemble_spec else ranked
         competition = champion.active(db, target, challengers, dry_run)
         metrics = ranked[0][1] if ranked and not (promoted or ensemble_spec) else None
         spec = promoted or ensemble_spec or (ranked[0][0] if ranked else None)
         prior = [draw[2] for draw in draws]
+        calibration_history = eligible_history(db, draws)
+        eligible_prefix = [draw[2] for draw in calibration_history]
+        fitted: dict = {}
+
+        def fitted_model(definition):
+            identifier = definition["hypothesis_id"]
+            if identifier not in fitted:
+                model = load_model(definition)
+                uses_eligible_prefix = (definition["prediction_method"] == PROBABILITY_METHOD
+                                        or definition.get("ticket_policy") == "pair")
+                fitted[identifier] = model.fit(eligible_prefix if uses_eligible_prefix else prior)
+            return fitted[identifier]
 
         def tickets_for(model, count):
-            return load_model(model).fit(prior).predict_candidates(count)
+            return fitted_model(model).predict_candidates(count)
 
         control = random_tickets(Random(f"control-v1:{seed}:{target}"), tickets)
         candidates = tickets_for(spec, tickets) if spec else random_tickets(
@@ -59,13 +73,18 @@ def predict(db, deadline, tickets=5, seed=0, dry_run=False, commit=None, ensembl
             identifier, challenger, incumbent = competition
             pre_registered = {"id": identifier, "candidate": list(tickets_for(challenger, 1)[0]),
                               "incumbent": list(tickets_for(incumbent, 1)[0]) if incumbent else None}
-        calibration_history = eligible_history(db, draws)
         probabilities = [UNIFORM] * 43
         training_rounds = 0
-        if spec and calibration_history:
+        marginal_protocol = CALIBRATION_PROTOCOL
+        if spec and spec["prediction_method"] == PROBABILITY_METHOD:
+            model = fitted_model(spec)
+            probabilities = model.predict_scores()
+            training_rounds = model.marginal_training_rounds
+            marginal_protocol = PROBABILITY_METHOD
+        elif spec and calibration_history:
             model = load_model(spec)
             calibrator = warm_up(model, calibration_history, len(calibration_history))
-            scores = model.fit([draw[2] for draw in calibration_history]).predict_scores()
+            scores = model.fit(eligible_prefix).predict_scores()
             probabilities = calibrator.probabilities(scores)
             training_rounds = calibrator.training_rounds
         created_at = now()
@@ -75,7 +94,7 @@ def predict(db, deadline, tickets=5, seed=0, dry_run=False, commit=None, ensembl
                    "tickets": [list(t) for t in candidates], "data_version": data_version,
                    "model": spec, "historical_selection_metrics": metrics, "commit": commit,
                    "control_tickets": [list(ticket) for ticket in control],
-                   "marginals": {"protocol": CALIBRATION_PROTOCOL, "training_rounds": training_rounds,
+                   "marginals": {"protocol": marginal_protocol, "training_rounds": training_rounds,
                                  "main_number_probabilities": probabilities},
                    "competition": pre_registered,
                    "verification": ("前向き評価の昇格基準を満たした Champion を使用。"
@@ -105,8 +124,8 @@ def settle(db):
                     control = random_tickets(Random(digest(forecast)), len(forecast["tickets"]))
                 result["baseline"] = match_results(control, draw)
                 marginals = forecast.get("marginals")
-                if marginals and marginals["protocol"] == CALIBRATION_PROTOCOL:
-                    metrics = ProbabilityEvaluation()
+                if marginals and marginals["protocol"] in (CALIBRATION_PROTOCOL, PROBABILITY_METHOD):
+                    metrics = ProbabilityEvaluation(marginals["protocol"])
                     metrics.add(marginals["main_number_probabilities"], draw[2])
                     result["probability_metrics"] = metrics.summary()
                 competition = forecast.get("competition")

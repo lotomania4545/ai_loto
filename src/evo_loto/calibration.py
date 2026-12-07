@@ -72,7 +72,8 @@ def warm_up(model, draws, stop):
 class ProbabilityEvaluation:
     """Accumulate marginal scores and fixed-width reliability bins."""
 
-    def __init__(self):
+    def __init__(self, protocol=CALIBRATION_PROTOCOL):
+        self.protocol = protocol
         self.draws = 0
         self.brier = 0.
         self.log_loss = 0.
@@ -98,7 +99,7 @@ class ProbabilityEvaluation:
             raise ValueError("no probability forecasts to evaluate")
         count = self.draws * len(UNIVERSE)
         return {
-            "protocol": CALIBRATION_PROTOCOL,
+            "protocol": self.protocol,
             "draws": self.draws,
             "brier": self.brier / count,
             "log_loss": self.log_loss / count,

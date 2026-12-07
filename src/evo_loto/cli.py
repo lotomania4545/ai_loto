@@ -11,6 +11,7 @@ from pathlib import Path
 from . import champion, research
 from .experiments import negative_control
 from .halving import ALLOCATIONS
+from .ensemble import ENSEMBLE_MODES, TICKET_POLICIES
 from .evaluation import null_distribution
 from .mathematics import DOMAINS
 from .prediction import line_notify, predict, settle
@@ -76,6 +77,8 @@ def parser():
     holdout = add("evaluate", ("run", "holdout"))["holdout"]
     holdout.add_argument("--seed", type=int, default=0)
     holdout.add_argument("--ensemble-members", type=int, default=0)
+    holdout.add_argument("--ensemble-mode", choices=ENSEMBLE_MODES, default="rank")
+    holdout.add_argument("--ticket-policy", choices=TICKET_POLICIES, default="rank")
     control = add("experiment", ("negative-control",))["negative-control"]
     control.add_argument("--budget", type=int, default=12)
     control.add_argument("--replicates", type=int, default=19)
@@ -89,6 +92,10 @@ def parser():
     forecast.add_argument("--tickets", type=int, default=5)
     forecast.add_argument("--seed", type=int, default=0)
     forecast.add_argument("--ensemble-members", type=int, default=os.getenv("EVO_ENSEMBLE_MEMBERS") or "0")
+    forecast.add_argument("--ensemble-mode", choices=ENSEMBLE_MODES,
+                          default=os.getenv("EVO_ENSEMBLE_MODE") or "rank")
+    forecast.add_argument("--ticket-policy", choices=TICKET_POLICIES,
+                          default=os.getenv("EVO_TICKET_POLICY") or "rank")
     forecast.add_argument("--commit", default=os.getenv("GITHUB_SHA"))
     forecast.add_argument("--dry-run", action="store_true")
     forecast.add_argument("--notify", action="store_true")
@@ -171,8 +178,13 @@ def report(db, output):
         rows.extend(["", "## アンサンブルのホールドアウト評価", "",
                      f"- 選定は第{holdout['selection_end_round']}回まで、"
                      f"評価は第{holdout['start_round']}〜{holdout['end_round']}回。",
-                     f"- {len(definition['members'])}モデルの平均一致数 {holdout['mean']:.3f}、"
+                     f"- {len(definition['members'])}モデル ({definition['prediction_method']} / "
+                     f"{definition.get('ticket_policy', 'rank')}) の平均一致数 {holdout['mean']:.3f}、"
                      f"単体 {single['mean']:.3f}、一様予測の理論平均 {holdout['null_mean']:.3f}。"])
+        if "rank_ensemble" in holdout:
+            rows.append(f"- 順位アンサンブル {holdout['rank_ensemble']['mean']:.3f}。")
+        if "same_mode_rank_tickets" in holdout:
+            rows.append(f"- 確率合成・順位方式 {holdout['same_mode_rank_tickets']['mean']:.3f}。")
     experiments = db.execute("SELECT payload FROM research_experiments ORDER BY created_at DESC LIMIT 1")
     latest = experiments.fetchone()
     if latest:
@@ -230,14 +242,15 @@ def dispatch(db, args):
         case ("models", "rank"):
             return {"ranking": research.ranking(db, version(db))}
         case ("evaluate", "holdout"):
-            return research.evaluate_holdout(db, args.seed, args.ensemble_members)
+            return research.evaluate_holdout(db, args.seed, args.ensemble_members,
+                                             args.ensemble_mode, args.ticket_policy)
         case ("evaluate", "run"):
             return {"settled": settle(db)}
         case ("predict", _):
             if not args.deadline:
                 raise ValueError("prediction deadline required")
             result = predict(db, args.deadline, args.tickets, args.seed, args.dry_run, args.commit,
-                             args.ensemble_members)
+                             args.ensemble_members, args.ensemble_mode, args.ticket_policy)
             if args.notify and not args.dry_run:
                 result["line_sent"] = line_notify(
                     f"ロト6 第{result['round']}回\n{result['tickets']}\n{result['verification']}",

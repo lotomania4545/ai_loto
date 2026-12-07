@@ -58,14 +58,20 @@ def walk_forward(model, draws, start, stop, seed, count=1, price=300, replicates
     revenues = []
     baseline = []
     baseline_revenues = []
-    calibrator = warm_up(model, draws, start) if calibration else None
-    probability_metrics = ProbabilityEvaluation() if calibration else None
+    native_marginals = getattr(model, 'native_marginals', False)
+    calibrator = warm_up(model, draws, start) if calibration and not native_marginals else None
+    probability_metrics = None
+    if calibration:
+        probability_metrics = (ProbabilityEvaluation(model.marginal_protocol) if native_marginals
+                               else ProbabilityEvaluation())
     prefix = [row[2] for row in draws[:start]]
     for position in range(start, stop):
         draw = draws[position]
         model.fit(prefix)
         scores = model.predict_scores()
         tickets = model.predict_candidates(count, scores=scores)
+        if probability_metrics is not None and native_marginals:
+            probability_metrics.add(scores, draw[2])
         if calibrator is not None and probability_metrics is not None:
             probability_metrics.add(calibrator.probabilities(scores), draw[2])
             calibrator.observe(scores, draw[2])

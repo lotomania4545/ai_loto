@@ -59,6 +59,8 @@ jobs:
           EVO_SEED: ${{ inputs.random_seed }}
           DRY_RUN: ${{ inputs.dry_run }}
           EVO_PREDICTION_DEADLINE: ${{ inputs.deadline }}
+          EVO_TICKET_POLICY: ${{ vars.EVO_TICKET_POLICY }}
+          EVO_ENSEMBLE_MODE: ${{ vars.EVO_ENSEMBLE_MODE }}
           EVO_ENSEMBLE_MEMBERS: ${{ vars.EVO_ENSEMBLE_MEMBERS }}
           EVO_CUTOFF: ${{ vars.EVO_CUTOFF }}
           EVO_DATA_SOURCE: ${{ vars.EVO_DATA_SOURCE }}
