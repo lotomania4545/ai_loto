@@ -385,3 +385,13 @@ Successive Halving は各8候補を直近8回で評価し、上位半分を12回
     python -m src.evo_loto.cli experiment negative-control --strategy grid --allocation halving --budget 16
 
 手動 Actions では **search_strategy** から **grid-halving** などを選択します。負の対照で Halving を使う場合は、候補予算を8の倍数にします。通常の研究では途中の候補数も指定でき、未完の8候補グループは次回に引き継ぎます。
+
+### ベイズ最適化と機械学習モデル
+
+    python -m src.evo_loto.cli research run --strategy bayesian --budget 24
+    python -m src.evo_loto.cli research run --strategy ml --budget 2
+    python -m src.evo_loto.cli experiment negative-control --strategy bayesian --budget 16
+
+ベイズ探索では、同じ探索設定で完了した直近最大24候補の評価をガウス過程に与え、未評価のグリッド候補から期待成績と不確実性を考慮して次の候補を選びます。最初の評価前はシードで候補を決めます。同じ設定での再開と段階配分に対応します。
+
+機械学習探索は、ロジスティック回帰とガウス・ナイーブベイズの各9設定を標準ライブラリだけで評価します。各予測時点より前の最大32回から頻度、出現間隔、直近出現を使って学習し、通常のウォークフォワードで評価します。探索時点の結果は独立した前向き成績と区別します。

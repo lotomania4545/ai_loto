@@ -3,14 +3,17 @@ from dataclasses import replace
 from itertools import product
 from random import Random
 
+from .bayesian import order_candidates
+from .learning import LEARNERS
 from .mathematics import DOMAINS, LAYOUTS
 from .models import BINARY, Hypothesis, generate
 
-STRATEGIES = ("coverage", "grid", "random", "beam")
+STRATEGIES = ("coverage", "grid", "random", "beam", "bayesian", "ml")
 WINDOWS = (8, 26, 104)
 LAGS = (1, 2, 4)
 FORMULAS = ("x", ("sub", 0, "x"))
 PARAMETERS = tuple(product(WINDOWS, LAGS, FORMULAS))
+LEARNER_PARAMETERS = tuple(product((8, 26, 64), LAGS, LEARNERS))
 SPATIAL = ("lattice", "geometry", "multidimensional", "toroidal", "triangle")
 SHAPES = tuple((width, layout) for width, layout in product(range(2, 23), LAYOUTS)
                if (width, layout) != (7, "row"))
@@ -23,6 +26,14 @@ def domains_for(domain):
 def grid_size(domain):
     return len(PARAMETERS) * sum(1 + (len(SHAPES) if name in SPATIAL else 0)
                                  for name in domains_for(domain))
+
+
+def space_size(strategy, domain):
+    if strategy == "ml":
+        if domain not in ("all", "frequency"):
+            raise ValueError("ml uses the frequency and gap feature family")
+        return len(LEARNER_PARAMETERS)
+    return grid_size(domain) if strategy in ("grid", "bayesian") else None
 
 
 def grid_candidate(seed, index, domain, created_at):
@@ -65,6 +76,8 @@ def beam_candidate(seed, index, domain, parents, created_at):
 def candidate(strategy, seed, index, domain, parents, created_at):
     if strategy == "grid":
         return grid_candidate(seed, index, domain, created_at)
+    if strategy == "ml":
+        return ml_candidate(index, created_at)
     if strategy == "beam":
         return beam_candidate(seed, index, domain, parents, created_at)
     if strategy == "random":
@@ -78,3 +91,24 @@ def candidate(strategy, seed, index, domain, parents, created_at):
     if strategy == "coverage":
         return generate(seed, index, domain, parents, created_at)
     raise ValueError("unknown research strategy")
+
+
+def ml_candidate(index, created_at):
+    window, lag, method = LEARNER_PARAMETERS[index]
+    return Hypothesis("frequency", "gap", "row", 7, window, (lag, 1), "x", 0,
+                      prediction_method=method, created_at=created_at)
+
+
+def bayesian_cohort(seed, boundary, domain, seen, observations, created_at):
+    rng = Random(f"bayesian:{seed}:{boundary}:{domain}")
+    size = grid_size(domain)
+    # Enough slots to find up to 64 unseen models even near exhaustion.
+    indexes = rng.sample(range(size), min(size, len(seen) + 64))
+    pool = []
+    for index in indexes:
+        spec = grid_candidate(seed, index, domain, created_at)
+        if spec.hypothesis_id not in seen:
+            pool.append(spec)
+            if len(pool) == 64:
+                break
+    return order_candidates(pool, observations)

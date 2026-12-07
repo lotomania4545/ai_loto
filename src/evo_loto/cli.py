@@ -14,7 +14,7 @@ from .halving import ALLOCATIONS
 from .evaluation import null_distribution
 from .mathematics import DOMAINS
 from .prediction import line_notify, predict, settle
-from .search_spaces import STRATEGIES, grid_size
+from .search_spaces import STRATEGIES, space_size
 from .storage import backup, connect, history, ingest, validate_history, version
 
 
@@ -114,14 +114,14 @@ def report(db, output):
         rows.append(f"- Successive Halving の追加評価。12回評価 {rungs.get(1, 0)}件、"
                     f"最終評価 {rungs.get(2, 0)}件")
     rows.extend(["", "## 探索期間のモデル成績", "",
-                 "| ID | 数学分野 | 評価回 | 平均一致 | 3+ | 4+ | 5+ | 6 | 回収率 |",
-                 "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"])
+                 "| ID | 数学分野 | モデル方式 | 評価回 | 平均一致 | 3+ | 4+ | 5+ | 6 | 回収率 |",
+                 "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"])
     for spec, metrics, _ in ranked:
         rates = " | ".join(f"{metrics['rates'][str(k)]:.2%}" for k in range(3, 7))
         roi = metrics["return_ratio"]
         ratio = "欠損" if roi is None else f"{roi:.2%}"
         rows.append(f"| {spec['hypothesis_id'][:12]} | {spec['mathematical_domain']} | "
-                    f"{metrics['start_round']}–{metrics['end_round']} | {metrics['mean']:.3f} | "
+                    f"{spec['prediction_method']} | {metrics['start_round']}–{metrics['end_round']} | {metrics['mean']:.3f} | "
                     f"{rates} | {ratio} |")
     calibrated = [(spec, metrics["probability_metrics"]) for spec, metrics, _ in ranked
                   if metrics.get("probability_metrics")]
@@ -189,7 +189,7 @@ def dispatch(db, args):
             return {"domains": research.status(db)["domains"], "requested": args.domain,
                     "layouts": 14, "widths": list(range(2, 23)), "strategy": args.strategy,
                     "allocation": args.allocation,
-                    "theoretical_candidates": grid_size(args.domain) if args.strategy == "grid" else None}
+                    "theoretical_candidates": space_size(args.strategy, args.domain)}
         case ("research", "benchmark"):
             from .models import generate
 

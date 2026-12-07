@@ -14,7 +14,8 @@ from .evaluation import adjust, walk_forward
 from .halving import ALLOCATIONS, evaluate_rung, full_evaluation, next_rung, save_rung
 from .mathematics import DOMAINS
 from .models import Hypothesis, Model
-from .search_spaces import STRATEGIES, candidate, grid_size
+from .bayesian import OBSERVATIONS
+from .search_spaces import STRATEGIES, bayesian_cohort, candidate, space_size
 from .storage import canonical, digest, history, now, validate_history
 
 PROTOCOL = "walk-v5"
@@ -76,6 +77,19 @@ def generation_parents(db, version, scope, boundary, beam=False):
     return tuple(Model.deserialize(json.loads(spec)).spec for spec, in rows)
 
 
+def propose_bayesian(db, version, scope, seed, domain, boundary):
+    seen = {identifier for identifier, in db.execute(
+        "SELECT model_id FROM trials WHERE version=? AND scope=? AND cursor<?",
+        (version, scope, boundary),
+    )}
+    observations = [(Model.deserialize(json.loads(spec)).spec, score) for spec, score in db.execute(
+        "SELECT hypothesis,json_extract(metrics,'$.fitness') FROM trials "
+        "WHERE version=? AND scope=? AND cursor<? AND json_extract(metrics,'$.stage')='walk_forward' "
+        "ORDER BY cursor DESC LIMIT ?", (version, scope, boundary, OBSERVATIONS),
+    )]
+    return bayesian_cohort(seed, boundary, domain, seen, observations, now())
+
+
 def stop_worker_when_parent_exits():
     parent = multiprocessing.parent_process()
     if parent is not None:
@@ -127,10 +141,12 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
     row = db.execute("SELECT MAX(cursor) FROM trials WHERE version=? AND scope=?",
                      (data_version, scope)).fetchone()
     cursor = 0 if row[0] is None else row[0] + 1
-    theoretical = grid_size(domain) if strategy == "grid" else None
+    theoretical = space_size(strategy, domain)
     deadline = time.monotonic() + 60 * minutes
     processed = 0
     reason = "candidate_budget"
+    proposal_boundary = -1
+    proposals: list[Hypothesis] = []
     # Spawn workers so they cannot inherit the SQLite connection or the database lock.
     pool = (ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
                                 initializer=stop_worker_when_parent_exits)
@@ -172,8 +188,14 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
                 batch = min(batch, theoretical - cursor)
             parents = (generation_parents(db, data_version, scope, boundary, beam=strategy == "beam")
                        if evolve or strategy == "beam" else ())
-            candidates = [candidate(strategy, seed, cursor + offset, domain, parents, now())
-                          for offset in range(batch)]
+            if strategy == "bayesian":
+                if proposal_boundary != boundary:
+                    proposals = propose_bayesian(db, data_version, scope, seed, domain, boundary)
+                    proposal_boundary = boundary
+                candidates = proposals[cursor - boundary:cursor - boundary + batch]
+            else:
+                candidates = [candidate(strategy, seed, cursor + offset, domain, parents, now())
+                              for offset in range(batch)]
             pending: dict[str, Hypothesis] = {}
             for spec in candidates:
                 identifier = spec.hypothesis_id

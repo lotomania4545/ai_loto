@@ -6,6 +6,7 @@ from math import cos, isfinite, log1p, sin, sqrt
 from operator import add, mul, sub
 from random import Random
 
+from .learning import LEARNERS, predict_learned
 from .mathematics import DOMAINS, LAYOUTS, UNIVERSE, features
 from .storage import digest
 
@@ -77,7 +78,7 @@ class Hypothesis:
     def __post_init__(self):
         if (self.mathematical_domain not in DOMAINS or self.feature_definition not in DOMAINS
                 or self.representation not in LAYOUTS or self.schema_version != 1
-                or self.prediction_method != "rank-and-diversify"):
+                or self.prediction_method not in ("rank-and-diversify", *LEARNERS)):
             raise ValueError("invalid hypothesis metadata")
         if (type(self.width) is not int or not 2 <= self.width <= 22
                 or type(self.window) is not int or not 4 <= self.window <= 260
@@ -115,6 +116,9 @@ class Model:
 
     def predict_scores(self):
         spec = self.spec
+        if spec.prediction_method in LEARNERS:
+            return predict_learned(spec.prediction_method, self.history, min(spec.window, 64),
+                                   spec.temporal_lags[0])
         arguments = (spec.width, spec.representation, spec.random_seed)
         x = features(spec.mathematical_domain, self.history, spec.window,
                      spec.temporal_lags[0], *arguments)
@@ -152,6 +156,8 @@ class Model:
         return asdict(self.spec)
 
     def get_complexity(self):
+        if self.spec.prediction_method in LEARNERS:
+            return 4
         return node_count(self.spec.formula_ast)
 
     def serialize(self):
