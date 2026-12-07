@@ -6,7 +6,7 @@ from math import cos, isfinite, log1p, sin, sqrt
 from operator import add, mul, sub
 from random import Random
 
-from .learning import LEARNERS, predict_learned
+from .learning import LEARNER_COMPLEXITY, LEARNERS, predict_learned
 from .mathematics import DOMAINS, LAYOUTS, UNIVERSE, features
 from .storage import digest
 
@@ -157,7 +157,7 @@ class Model:
 
     def get_complexity(self):
         if self.spec.prediction_method in LEARNERS:
-            return 4
+            return LEARNER_COMPLEXITY[self.spec.prediction_method]
         return node_count(self.spec.formula_ast)
 
     def serialize(self):

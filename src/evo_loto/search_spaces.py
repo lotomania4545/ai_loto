@@ -4,16 +4,18 @@ from itertools import product
 from random import Random
 
 from .bayesian import order_candidates
-from .learning import LEARNERS
+from .learning import BASE_LEARNERS
+from .tree_learning import TREE_LEARNERS
 from .mathematics import DOMAINS, LAYOUTS
 from .models import BINARY, Hypothesis, generate
 
-STRATEGIES = ("coverage", "grid", "random", "beam", "bayesian", "ml")
+STRATEGIES = ("coverage", "grid", "random", "beam", "bayesian", "ml", "tree")
 WINDOWS = (8, 26, 104)
 LAGS = (1, 2, 4)
 FORMULAS = ("x", ("sub", 0, "x"))
 PARAMETERS = tuple(product(WINDOWS, LAGS, FORMULAS))
-LEARNER_PARAMETERS = tuple(product((8, 26, 64), LAGS, LEARNERS))
+TREE_PARAMETERS = tuple(product((8, 26, 64), LAGS, TREE_LEARNERS))
+LEARNER_PARAMETERS = (*product((8, 26, 64), LAGS, BASE_LEARNERS), *TREE_PARAMETERS)
 SPATIAL = ("lattice", "geometry", "multidimensional", "toroidal", "triangle")
 SHAPES = tuple((width, layout) for width, layout in product(range(2, 23), LAYOUTS)
                if (width, layout) != (7, "row"))
@@ -29,10 +31,10 @@ def grid_size(domain):
 
 
 def space_size(strategy, domain):
-    if strategy == "ml":
+    if strategy in ("ml", "tree"):
         if domain not in ("all", "frequency"):
-            raise ValueError("ml uses the frequency and gap feature family")
-        return len(LEARNER_PARAMETERS)
+            raise ValueError("ml and tree use the frequency and gap feature family")
+        return len(TREE_PARAMETERS if strategy == "tree" else LEARNER_PARAMETERS)
     return grid_size(domain) if strategy in ("grid", "bayesian") else None
 
 
@@ -76,8 +78,8 @@ def beam_candidate(seed, index, domain, parents, created_at):
 def candidate(strategy, seed, index, domain, parents, created_at):
     if strategy == "grid":
         return grid_candidate(seed, index, domain, created_at)
-    if strategy == "ml":
-        return ml_candidate(index, created_at)
+    if strategy in ("ml", "tree"):
+        return ml_candidate(index, created_at, tree_only=strategy == "tree")
     if strategy == "beam":
         return beam_candidate(seed, index, domain, parents, created_at)
     if strategy == "random":
@@ -93,8 +95,8 @@ def candidate(strategy, seed, index, domain, parents, created_at):
     raise ValueError("unknown research strategy")
 
 
-def ml_candidate(index, created_at):
-    window, lag, method = LEARNER_PARAMETERS[index]
+def ml_candidate(index, created_at, tree_only=False):
+    window, lag, method = (TREE_PARAMETERS if tree_only else LEARNER_PARAMETERS)[index]
     return Hypothesis("frequency", "gap", "row", 7, window, (lag, 1), "x", 0,
                       prediction_method=method, created_at=created_at)
 

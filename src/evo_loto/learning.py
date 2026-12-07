@@ -2,8 +2,11 @@
 from math import exp, log
 
 from .mathematics import UNIVERSE, features
+from .tree_learning import TREE_COMPLEXITY, TREE_LEARNERS, gradient_boosting, random_forest
 
-LEARNERS = ("logistic", "gaussian-nb")
+BASE_LEARNERS = ("logistic", "gaussian-nb")
+LEARNERS = (*BASE_LEARNERS, *TREE_LEARNERS)
+LEARNER_COMPLEXITY = dict.fromkeys(BASE_LEARNERS, 4) | TREE_COMPLEXITY
 MIN_TRAINING_DRAWS = 8
 MAX_TRAINING_DRAWS = 32
 
@@ -70,5 +73,6 @@ def predict_learned(method, history, window, lag):
         rows.extend(design(prefix, window, lag))
         actual = set(history[index])
         labels.extend(int(number in actual) for number in UNIVERSE)
-    learner = logistic if method == "logistic" else gaussian_nb
-    return learner(rows, labels, forecast)
+    learners = {"logistic": logistic, "gaussian-nb": gaussian_nb,
+                "random-forest": random_forest, "gradient-boosting": gradient_boosting}
+    return learners[method](rows, labels, forecast)
