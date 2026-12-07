@@ -401,3 +401,11 @@ Successive Halving は各8候補を直近8回で評価し、上位半分を12回
 
     python -m src.evo_loto.cli research run --strategy tree --budget 2
     python -m src.evo_loto.cli experiment negative-control --strategy tree --budget 8
+
+### 評価済みモデルのアンサンブル
+
+    python -m src.evo_loto.cli evaluate holdout --ensemble-members 3
+
+評価済みの上位2〜5モデルの数字順位を、モデル順位の逆数で重み付けして組み合わせます。同点には平均順位を使います。ホールドアウトでは、選定済みアンサンブルと1位の単体モデルを同じ16回と同じ無作為対照で比較します。実行すると、その16回は使用済みのホールドアウトになります。
+
+CLI の予測では **--ensemble-members**、GitHub Actions の予測では **EVO_ENSEMBLE_MEMBERS** で有効にできます。昇格済み Champion は優先されます。必要数の評価済みモデルがない場合は既存の予測方式で継続します。アンサンブルを使った確定予測には、構成モデルと重みを保存します。

@@ -73,7 +73,9 @@ def parser():
         command.add_argument("--allocation", choices=ALLOCATIONS, default="fixed")
         if method != "evolve":
             command.add_argument("--strategy", choices=STRATEGIES, default="coverage")
-    add("evaluate", ("run", "holdout"))["holdout"].add_argument("--seed", type=int, default=0)
+    holdout = add("evaluate", ("run", "holdout"))["holdout"]
+    holdout.add_argument("--seed", type=int, default=0)
+    holdout.add_argument("--ensemble-members", type=int, default=0)
     control = add("experiment", ("negative-control",))["negative-control"]
     control.add_argument("--budget", type=int, default=12)
     control.add_argument("--replicates", type=int, default=19)
@@ -86,6 +88,7 @@ def parser():
     forecast.add_argument("--deadline", default=os.getenv("EVO_PREDICTION_DEADLINE"))
     forecast.add_argument("--tickets", type=int, default=5)
     forecast.add_argument("--seed", type=int, default=0)
+    forecast.add_argument("--ensemble-members", type=int, default=os.getenv("EVO_ENSEMBLE_MEMBERS") or "0")
     forecast.add_argument("--commit", default=os.getenv("GITHUB_SHA"))
     forecast.add_argument("--dry-run", action="store_true")
     forecast.add_argument("--notify", action="store_true")
@@ -158,6 +161,18 @@ def report(db, output):
         status = entry["decision"]["status"] if entry["decision"] else "前向き評価中"
         rows.append(f"- 第{entry['start_round']}〜{entry['end_round']}回 "
                     f"{entry['challenger'][:12]} {status}")
+    latest_holdout = db.execute(
+        "SELECT metrics FROM holdouts WHERE json_type(metrics,'$.ensemble_definition') IS NOT NULL "
+        "ORDER BY end_round DESC LIMIT 1").fetchone()
+    if latest_holdout:
+        holdout = json.loads(latest_holdout[0])
+        definition = holdout["ensemble_definition"]
+        single = holdout["single_model"]["metrics"]
+        rows.extend(["", "## アンサンブルのホールドアウト評価", "",
+                     f"- 選定は第{holdout['selection_end_round']}回まで、"
+                     f"評価は第{holdout['start_round']}〜{holdout['end_round']}回。",
+                     f"- {len(definition['members'])}モデルの平均一致数 {holdout['mean']:.3f}、"
+                     f"単体 {single['mean']:.3f}、一様予測の理論平均 {holdout['null_mean']:.3f}。"])
     experiments = db.execute("SELECT payload FROM research_experiments ORDER BY created_at DESC LIMIT 1")
     latest = experiments.fetchone()
     if latest:
@@ -215,13 +230,14 @@ def dispatch(db, args):
         case ("models", "rank"):
             return {"ranking": research.ranking(db, version(db))}
         case ("evaluate", "holdout"):
-            return research.evaluate_holdout(db, args.seed)
+            return research.evaluate_holdout(db, args.seed, args.ensemble_members)
         case ("evaluate", "run"):
             return {"settled": settle(db)}
         case ("predict", _):
             if not args.deadline:
                 raise ValueError("prediction deadline required")
-            result = predict(db, args.deadline, args.tickets, args.seed, args.dry_run, args.commit)
+            result = predict(db, args.deadline, args.tickets, args.seed, args.dry_run, args.commit,
+                             args.ensemble_members)
             if args.notify and not args.dry_run:
                 result["line_sent"] = line_notify(
                     f"ロト6 第{result['round']}回\n{result['tickets']}\n{result['verification']}",

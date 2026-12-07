@@ -129,28 +129,10 @@ class Model:
     def predict_candidates(self, count=1, *, scores=None):
         if scores is None:
             scores = self.predict_scores()
-        ranking = sorted(UNIVERSE, key=lambda n: (-scores[n - 1], n))
-        pool = ranking[:10]
-        previous = set(self.history[-1]) if self.history else set()
-
-        def score(ticket):
-            pair_bonus = (sum(a in previous and b in previous for a, b in combinations(ticket, 2))
-                          if self.spec.mathematical_domain == "graph" else 0)
-            return sum(scores[n - 1] for n in ticket) + pair_bonus * 0.02
-
-        options = sorted((tuple(sorted(t)) for t in combinations(pool, 6)),
-                         key=lambda t: (-score(t), t)) if count > 1 else []
-        if count == 1 and self.spec.mathematical_domain != "graph":
-            return [tuple(sorted(ranking[:6]))]
-        if not options:
-            return [max((tuple(sorted(t)) for t in combinations(pool, 6)), key=score)]
-        selected = [options.pop(0)]
-        while len(selected) < count:
-            ticket = max(options, key=lambda t: score(t) - 0.15 * max(
-                len(set(t).intersection(other)) for other in selected))
-            options.remove(ticket)
-            selected.append(ticket)
-        return selected
+        previous = None
+        if self.spec.mathematical_domain == "graph":
+            previous = set(self.history[-1]) if self.history else set()
+        return rank_tickets(scores, count, previous)
 
     def get_parameters(self):
         return asdict(self.spec)
@@ -174,6 +156,30 @@ class Model:
         if expected is not None and spec.hypothesis_id != expected:
             raise ValueError("hypothesis checksum mismatch")
         return cls(spec)
+
+
+def rank_tickets(scores, count, previous=None):
+    ranking = sorted(UNIVERSE, key=lambda n: (-scores[n - 1], n))
+    pool = ranking[:10]
+
+    def score(ticket):
+        pair_bonus = (sum(a in previous and b in previous for a, b in combinations(ticket, 2))
+                      if previous else 0)
+        return sum(scores[n - 1] for n in ticket) + pair_bonus * 0.02
+
+    options = sorted((tuple(sorted(t)) for t in combinations(pool, 6)),
+                     key=lambda t: (-score(t), t)) if count > 1 else []
+    if count == 1 and previous is None:
+        return [tuple(sorted(ranking[:6]))]
+    if not options:
+        return [max((tuple(sorted(t)) for t in combinations(pool, 6)), key=score)]
+    selected = [options.pop(0)]
+    while len(selected) < count:
+        ticket = max(options, key=lambda t: score(t) - 0.15 * max(
+            len(set(t).intersection(other)) for other in selected))
+        options.remove(ticket)
+        selected.append(ticket)
+    return selected
 
 
 def generate(seed, index, domain="all", parents=(), created_at=""):

@@ -10,6 +10,7 @@ from concurrent.futures.process import BrokenProcessPool
 from itertools import repeat
 from pathlib import Path
 
+from .ensemble import Ensemble, validate_size
 from .evaluation import adjust, walk_forward
 from .halving import ALLOCATIONS, evaluate_rung, full_evaluation, next_rung, save_rung
 from .mathematics import DOMAINS
@@ -255,8 +256,9 @@ def status(db):
             "worker_seconds": seconds + halving_seconds, "domains": domains}
 
 
-def evaluate_holdout(db, seed=0):
-    """Evaluate one preselected candidate on a reserved range, once."""
+def evaluate_holdout(db, seed=0, ensemble_members=0):
+    """Evaluate a model selected before the reserved range, once."""
+    validate_size(ensemble_members)
     with db:
         db.execute("BEGIN IMMEDIATE")
         draws = history(db)
@@ -274,15 +276,24 @@ def evaluate_holdout(db, seed=0):
             if evaluation["start_round"] <= end and evaluation["end_round"] >= start:
                 raise ValueError("holdout overlaps an earlier research range")
         data_version = digest(draws)
-        tested = ranking(db, data_version, 1)
+        tested = ranking(db, data_version, ensemble_members or 1)
         if not tested:
             raise ValueError("no model selected for this dataset")
+        if len(tested) < ensemble_members:
+            raise ValueError("not enough evaluated models for the requested ensemble")
         spec = tested[0][0]
         eligible = eligible_history(db, draws)
         if len(eligible) < 48:
             raise ValueError("holdout requires 48 draws after the last used holdout")
-        metrics = walk_forward(Model.deserialize(spec), eligible, len(eligible) - 16, len(eligible), seed)
-        identifier = spec["hypothesis_id"]
+        start_index = len(eligible) - 16
+        model = Ensemble([entry[0] for entry in tested]) if ensemble_members else Model.deserialize(spec)
+        metrics = walk_forward(model, eligible, start_index, len(eligible), seed)
+        if ensemble_members:
+            baseline = walk_forward(Model.deserialize(spec), eligible, start_index, len(eligible), seed)
+            metrics["ensemble_definition"] = model.serialize()
+            metrics["single_model"] = {"hypothesis_id": spec["hypothesis_id"], "metrics": baseline}
+            metrics["selection_end_round"] = max(entry[1]["end_round"] for entry in tested)
+        identifier = model.serialize()["hypothesis_id"]
         db.execute("INSERT INTO holdouts VALUES (?,?,?,?,?,?)",
                    (start, end, now(), identifier, data_version, canonical(metrics)))
     return {"hypothesis_id": identifier, "data_version": data_version, "holdout": metrics}

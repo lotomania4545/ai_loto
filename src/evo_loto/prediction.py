@@ -7,13 +7,14 @@ from zoneinfo import ZoneInfo
 
 from . import champion
 from .calibration import CALIBRATION_PROTOCOL, UNIFORM, ProbabilityEvaluation, warm_up
+from .ensemble import Ensemble, load_model, validate_size
 from .evaluation import match_results, random_tickets
-from .models import Model
 from .research import eligible_history, ranking
 from .storage import canonical, digest, history, now, validate_history
 
 
-def predict(db, deadline, tickets=5, seed=0, dry_run=False, commit=None):
+def predict(db, deadline, tickets=5, seed=0, dry_run=False, commit=None, ensemble_members=0):
+    validate_size(ensemble_members)
     if not 1 <= tickets <= 20:
         raise ValueError("tickets must be between 1 and 20")
     cutoff = datetime.fromisoformat(deadline)
@@ -39,13 +40,16 @@ def predict(db, deadline, tickets=5, seed=0, dry_run=False, commit=None):
         data_version = digest(draws)
         ranked = ranking(db, data_version, 10)
         promoted = champion.current(db)
-        competition = champion.active(db, target, ranked, dry_run)
-        metrics = ranked[0][1] if ranked and not promoted else None
-        spec = promoted or (ranked[0][0] if ranked else None)
+        ensemble_spec = (Ensemble([entry[0] for entry in ranked[:ensemble_members]]).serialize()
+                         if ensemble_members and len(ranked) >= ensemble_members else None)
+        challengers = [(ensemble_spec, {}, 0.), *ranked] if ensemble_spec else ranked
+        competition = champion.active(db, target, challengers, dry_run)
+        metrics = ranked[0][1] if ranked and not (promoted or ensemble_spec) else None
+        spec = promoted or ensemble_spec or (ranked[0][0] if ranked else None)
         prior = [draw[2] for draw in draws]
 
         def tickets_for(model, count):
-            return Model.deserialize(model).fit(prior).predict_candidates(count)
+            return load_model(model).fit(prior).predict_candidates(count)
 
         control = random_tickets(Random(f"control-v1:{seed}:{target}"), tickets)
         candidates = tickets_for(spec, tickets) if spec else random_tickets(
@@ -59,7 +63,7 @@ def predict(db, deadline, tickets=5, seed=0, dry_run=False, commit=None):
         probabilities = [UNIFORM] * 43
         training_rounds = 0
         if spec and calibration_history:
-            model = Model.deserialize(spec)
+            model = load_model(spec)
             calibrator = warm_up(model, calibration_history, len(calibration_history))
             scores = model.fit([draw[2] for draw in calibration_history]).predict_scores()
             probabilities = calibrator.probabilities(scores)
