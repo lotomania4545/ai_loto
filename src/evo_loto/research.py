@@ -11,7 +11,7 @@ from itertools import repeat
 from pathlib import Path
 
 from .ensemble import Ensemble, validate_options
-from .evaluation import adjust, walk_forward
+from .evaluation import adjust, validate_train_window, walk_forward
 from .halving import ALLOCATIONS, evaluate_rung, full_evaluation, next_rung, save_rung
 from .mathematics import DOMAINS
 from .models import Hypothesis, Model
@@ -256,9 +256,11 @@ def status(db):
             "worker_seconds": seconds + halving_seconds, "domains": domains}
 
 
-def evaluate_holdout(db, seed=0, ensemble_members=0, ensemble_mode="rank", ticket_policy="rank"):
+def evaluate_holdout(db, seed=0, ensemble_members=0, ensemble_mode="rank", ticket_policy="rank",
+                     train_window=None):
     """Evaluate a model selected before the reserved range, once."""
     validate_options(ensemble_members, ensemble_mode, ticket_policy)
+    validate_train_window(train_window)
     with db:
         db.execute("BEGIN IMMEDIATE")
         draws = history(db)
@@ -288,15 +290,17 @@ def evaluate_holdout(db, seed=0, ensemble_members=0, ensemble_mode="rank", ticke
         start_index = len(eligible) - 16
         members = [entry[0] for entry in tested]
         model = Ensemble(members, ensemble_mode, ticket_policy) if ensemble_members else Model.deserialize(spec)
-        metrics = walk_forward(model, eligible, start_index, len(eligible), seed)
+        metrics = walk_forward(model, eligible, start_index, len(eligible), seed, train_window=train_window)
         if ensemble_members:
             if ensemble_mode != "rank" or ticket_policy != "rank":
                 metrics["rank_ensemble"] = walk_forward(
-                    Ensemble(members), eligible, start_index, len(eligible), seed)
+                    Ensemble(members), eligible, start_index, len(eligible), seed, train_window=train_window)
             if ticket_policy == "pair" and ensemble_mode != "rank":
                 metrics["same_mode_rank_tickets"] = walk_forward(
-                    Ensemble(members, ensemble_mode), eligible, start_index, len(eligible), seed)
-            baseline = walk_forward(Model.deserialize(spec), eligible, start_index, len(eligible), seed)
+                    Ensemble(members, ensemble_mode), eligible, start_index, len(eligible), seed,
+                    train_window=train_window)
+            baseline = walk_forward(Model.deserialize(spec), eligible, start_index, len(eligible), seed,
+                                    train_window=train_window)
             metrics["ensemble_definition"] = model.serialize()
             metrics["single_model"] = {"hypothesis_id": spec["hypothesis_id"], "metrics": baseline}
             metrics["selection_end_round"] = max(entry[1]["end_round"] for entry in tested)

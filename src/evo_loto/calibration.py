@@ -60,11 +60,12 @@ class RankCalibrator:
         self._observations.append(hit_counts)
 
 
-def warm_up(model, draws, stop):
+def warm_up(model, draws, stop, *, train_window=None):
     calibrator = RankCalibrator()
     prefix = [draw[2] for draw in draws[:max(0, stop - TRAINING_ROUNDS)]]
     for draw in draws[len(prefix):stop]:
-        calibrator.observe(model.fit(prefix).predict_scores(), draw[2])
+        training = prefix[-train_window:] if train_window is not None else prefix
+        calibrator.observe(model.fit(training).predict_scores(), draw[2])
         prefix.append(draw[2])
     return calibrator
 

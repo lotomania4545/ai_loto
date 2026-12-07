@@ -9,11 +9,12 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from . import champion, research
-from .experiments import negative_control
+from .experiments import CONTROL_PROTOCOL, negative_control
 from .halving import ALLOCATIONS
 from .ensemble import ENSEMBLE_MODES, TICKET_POLICIES
 from .evaluation import null_distribution
 from .mathematics import DOMAINS
+from .nested_validation import NESTED_PROTOCOL, NESTED_STRATEGIES, nested_validation
 from .prediction import line_notify, predict, settle
 from .search_spaces import STRATEGIES, space_size
 from .storage import backup, connect, history, ingest, validate_history, version
@@ -74,7 +75,18 @@ def parser():
         command.add_argument("--allocation", choices=ALLOCATIONS, default="fixed")
         if method != "evolve":
             command.add_argument("--strategy", choices=STRATEGIES, default="coverage")
-    holdout = add("evaluate", ("run", "holdout"))["holdout"]
+    evaluation = add("evaluate", ("run", "holdout", "nested"))
+    holdout = evaluation["holdout"]
+    holdout.add_argument("--train-window", type=int)
+    nested = evaluation["nested"]
+    nested.add_argument("--seed", type=int, default=0)
+    nested.add_argument("--domain", choices=("all", *DOMAINS), default="all")
+    nested.add_argument("--strategy", choices=NESTED_STRATEGIES, default="grid")
+    nested.add_argument("--candidates", type=int, default=8)
+    nested.add_argument("--folds", type=int, default=4)
+    nested.add_argument("--inner-rounds", type=int, default=16)
+    nested.add_argument("--outer-rounds", type=int, default=8)
+    nested.add_argument("--train-window", type=int)
     holdout.add_argument("--seed", type=int, default=0)
     holdout.add_argument("--ensemble-members", type=int, default=0)
     holdout.add_argument("--ensemble-mode", choices=ENSEMBLE_MODES, default="rank")
@@ -185,7 +197,16 @@ def report(db, output):
             rows.append(f"- 順位アンサンブル {holdout['rank_ensemble']['mean']:.3f}。")
         if "same_mode_rank_tickets" in holdout:
             rows.append(f"- 確率合成・順位方式 {holdout['same_mode_rank_tickets']['mean']:.3f}。")
-    experiments = db.execute("SELECT payload FROM research_experiments ORDER BY created_at DESC LIMIT 1")
+    latest_nested = db.execute("SELECT payload FROM research_experiments WHERE protocol=? "
+                               "ORDER BY created_at DESC LIMIT 1", (NESTED_PROTOCOL,)).fetchone()
+    if latest_nested:
+        nested = json.loads(latest_nested[0])
+        window = nested["settings"]["train_window"]
+        rows.extend(["", "## ネストした時系列評価", "",
+                     f"- 外側評価 {nested['outer_draws']}回、学習窓 {str(window) + '回' if window else '拡張'}。",
+                     f"- 平均一致 {nested['mean']:.3f}、無作為対照 {nested['baseline_mean']:.3f}。"])
+    experiments = db.execute("SELECT payload FROM research_experiments WHERE protocol=? "
+                             "ORDER BY created_at DESC LIMIT 1", (CONTROL_PROTOCOL,))
     latest = experiments.fetchone()
     if latest:
         control = json.loads(latest[0])
@@ -241,9 +262,13 @@ def dispatch(db, args):
                                     args.allocation)
         case ("models", "rank"):
             return {"ranking": research.ranking(db, version(db))}
+        case ("evaluate", "nested"):
+            return nested_validation(db, seed=args.seed, domain=args.domain, strategy=args.strategy,
+                                     candidates=args.candidates, folds=args.folds, inner_rounds=args.inner_rounds,
+                                     outer_rounds=args.outer_rounds, train_window=args.train_window)
         case ("evaluate", "holdout"):
             return research.evaluate_holdout(db, args.seed, args.ensemble_members,
-                                             args.ensemble_mode, args.ticket_policy)
+                                             args.ensemble_mode, args.ticket_policy, args.train_window)
         case ("evaluate", "run"):
             return {"settled": settle(db)}
         case ("predict", _):

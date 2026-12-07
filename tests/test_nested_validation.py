@@ -1,0 +1,72 @@
+from contextlib import closing
+from datetime import date
+
+import pytest
+
+from src.evo_loto.evaluation import walk_forward
+from src.evo_loto.models import Model, generate
+from src.evo_loto.nested_validation import NESTED_PROTOCOL, nested_validation
+from src.evo_loto.research import evaluate_holdout, run
+from src.evo_loto.storage import canonical, connect, history
+from tests.test_prospective_research import load_draws
+
+
+def test_rolling_window_limits_every_prediction_and_calibration_fit():
+    class RecordingModel(Model):
+        def __init__(self):
+            super().__init__(generate(1, 0))
+            self.inputs = []
+
+        def fit(self, training):
+            self.inputs.append(tuple(training))
+            return super().fit(training)
+
+    with closing(connect(":memory:")) as db:
+        load_draws(db, date(2026, 1, 1), count=85)
+        draws = history(db)
+    model = RecordingModel()
+    start, end, window = 70, 74, 12
+    metrics = walk_forward(model, draws, start, end, seed=17, replicates=3, train_window=window)
+    expected = [tuple(row[2] for row in draws[max(0, index-window):index])
+                for index in range(start - 64, end)]
+    assert model.inputs == expected
+    assert metrics["train_window"] == window
+    assert metrics["probability_metrics"]["draws"] == 4
+    with pytest.raises(ValueError, match="training window"):
+        walk_forward(model, draws, start, end, seed=17, train_window=0)
+
+
+def test_nested_never_selects_on_its_outer_fold_or_reserved_rounds():
+    with closing(connect(":memory:")) as db:
+        load_draws(db, date(2026, 1, 1), count=64)
+        kwargs = {"candidates": 3, "folds": 2, "inner_rounds": 8, "outer_rounds": 4, "train_window": 12}
+        original = nested_validation(db, **kwargs)
+        assert original == nested_validation(db, **kwargs)
+        assert original["protocol"] == NESTED_PROTOCOL
+        first, second = original["splits"]
+        assert first["selection_end_round"] < first["outer"]["start_round"]
+        assert first["outer"]["end_round"] + 1 == second["outer"]["start_round"]
+        assert second["outer"]["end_round"] == 48  # newest 16 reserved
+        assert db.execute("SELECT COUNT(*) FROM trials").fetchone() == (0,)
+        assert db.execute("SELECT COUNT(*) FROM research_experiments").fetchone() == (1,)
+        changed = canonical([1, 2, 3, 4, 5, 6])
+        db.execute("UPDATE draws SET numbers=? WHERE round=64", (changed,))
+        assert nested_validation(db, **kwargs) == original
+        db.execute("UPDATE draws SET numbers=? WHERE round=?", (changed, first["outer"]["start_round"]))
+        db.commit()
+        updated = nested_validation(db, **kwargs)
+        assert updated["id"] != original["id"]
+        assert updated["splits"][0]["hypothesis_id"] == first["hypothesis_id"]
+        assert updated["splits"][0]["selection_mean"] == first["selection_mean"]
+
+
+def test_holdout_rolling_window_is_frozen_for_all_comparators():
+    with closing(connect(":memory:")) as db:
+        load_draws(db, date(2026, 1, 1))
+        run(db, budget=4)
+        metrics = evaluate_holdout(db, ensemble_members=2, ensemble_mode="probability",
+                                   ticket_policy="pair", train_window=20)["holdout"]
+        assert metrics["train_window"] == 20
+        assert metrics["single_model"]["metrics"]["train_window"] == 20
+        assert metrics["rank_ensemble"]["train_window"] == 20
+        assert metrics["same_mode_rank_tickets"]["train_window"] == 20

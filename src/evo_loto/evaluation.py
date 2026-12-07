@@ -51,7 +51,14 @@ def adjust(p_values):
     return {"bonferroni": [min(1., size * p) for p in p_values], "holm": holm, "fdr_bh": fdr}
 
 
-def walk_forward(model, draws, start, stop, seed, count=1, price=300, replicates=199, *, calibration=True):
+def validate_train_window(train_window):
+    if train_window is not None and (type(train_window) is not int or not 8 <= train_window <= 260):
+        raise ValueError("training window must be between 8 and 260 draws")
+
+
+def walk_forward(model, draws, start, stop, seed, count=1, price=300, replicates=199, *,
+                 calibration=True, train_window=None):
+    validate_train_window(train_window)
     rng = Random(seed)
     hits = []
     draw_means = []
@@ -59,7 +66,8 @@ def walk_forward(model, draws, start, stop, seed, count=1, price=300, replicates
     baseline = []
     baseline_revenues = []
     native_marginals = getattr(model, 'native_marginals', False)
-    calibrator = warm_up(model, draws, start) if calibration and not native_marginals else None
+    calibrator = (warm_up(model, draws, start, train_window=train_window)
+                  if calibration and not native_marginals else None)
     probability_metrics = None
     if calibration:
         probability_metrics = (ProbabilityEvaluation(model.marginal_protocol) if native_marginals
@@ -67,7 +75,8 @@ def walk_forward(model, draws, start, stop, seed, count=1, price=300, replicates
     prefix = [row[2] for row in draws[:start]]
     for position in range(start, stop):
         draw = draws[position]
-        model.fit(prefix)
+        training = prefix[-train_window:] if train_window is not None else prefix
+        model.fit(training)
         scores = model.predict_scores()
         tickets = model.predict_candidates(count, scores=scores)
         if probability_metrics is not None and native_marginals:
@@ -105,7 +114,7 @@ def walk_forward(model, draws, start, stop, seed, count=1, price=300, replicates
             balance += sum(revenues[i:i + count]) - count * price
             peak = max(peak, balance)
             max_drawdown = max(max_drawdown, peak - balance)
-    return {
+    metrics = {
         "start_round": draws[start][0], "end_round": draws[stop - 1][0],
         "draws": stop - start, "tickets_per_draw": count, "ticket_price_yen": price,
         "mean": observed, "top_6_recall": observed / 6,
@@ -123,3 +132,6 @@ def walk_forward(model, draws, start, stop, seed, count=1, price=300, replicates
                                   if None not in baseline_revenues else None),
         "max_drawdown_yen": max_drawdown if None not in revenues else None,
     }
+    if train_window is not None:
+        metrics["train_window"] = train_window
+    return metrics

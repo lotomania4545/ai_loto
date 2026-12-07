@@ -419,3 +419,12 @@ CLI の予測では **--ensemble-members**、GitHub Actions の予測では **EV
 **pair** は、上位14数字から作れるすべての6数字集合（3,003通り）を採点します。個々の数字のスコアと直近64回のペア共起を使い、複数口では既出の買い目との重複も抑えます。集合のスコアは当選確率とは区別します。
 
 ホールドアウトでは、指定方式・既存の順位アンサンブル・単体を同じ期間で比較します。probability と pair を併用する場合は、確率合成のみの結果も並べます。CLI の予測には同じ引数を使えます。Actions では **EVO_ENSEMBLE_MEMBERS** と、必要に応じて **EVO_ENSEMBLE_MODE=probability** および **EVO_TICKET_POLICY=pair** を指定します。
+
+### 移動窓とネストした時系列評価
+
+    python -m src.evo_loto.cli evaluate nested --strategy grid --candidates 12 --folds 4 --inner-rounds 16 --outer-rounds 8
+    python -m src.evo_loto.cli evaluate nested --strategy grid --candidates 12 --folds 4 --inner-rounds 16 --outer-rounds 8 --train-window 32
+
+**--train-window** を指定すると、各予測でモデルに渡す履歴を直前の指定回数に制限します。指定しない場合は過去の全履歴を使う拡張窓です。移動窓はホールドアウト評価にも指定できます。校正のために過去の予測を作り直す際にも、各予測時点に同じ窓を適用します。
+
+ネスト評価では、各外側区間の直前の内側区間だけで候補を比較し、選んだモデルを外側区間でウォークフォワード評価します。最新16回は探索と同様に除外します。結果は通常のランキングと独立して保存し、週報にも表示します。
