@@ -1,0 +1,13 @@
+name: EVO-Loto research
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 15 * * 1,4'
+permissions:
+  contents: write
+jobs:
+  operate:
+    if: github.event_name == 'workflow_dispatch' || (vars.ENABLE_EVO_SCHEDULES == 'true' && vars.ENABLE_SCHEDULED_RESEARCH == 'true')
+    uses: ./.github/workflows/evo-state.yml
+    with:
+      action: research

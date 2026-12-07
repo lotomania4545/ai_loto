@@ -1,0 +1,57 @@
+name: EVO-Loto state operation
+on:
+  workflow_call:
+    inputs:
+      action:
+        type: string
+        required: true
+      research_domain:
+        type: string
+        default: all
+      search_budget:
+        type: number
+        default: 24
+      max_runtime_minutes:
+        type: number
+        default: 5
+      parallel_workers:
+        type: number
+        default: 1
+      dry_run:
+        type: boolean
+        default: false
+      random_seed:
+        type: number
+        default: 0
+      deadline:
+        type: string
+        default: ''
+permissions:
+  contents: write
+concurrency:
+  group: evo-loto-state
+  cancel-in-progress: false
+jobs:
+  operate:
+    if: github.ref_name == github.event.repository.default_branch && vars.ENABLE_EVO_STATE_WRITES == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Run and persist state
+        env:
+          EVO_ACTION: ${{ inputs.action }}
+          EVO_DOMAIN: ${{ inputs.research_domain }}
+          EVO_BUDGET: ${{ inputs.search_budget }}
+          EVO_MINUTES: ${{ inputs.max_runtime_minutes }}
+          EVO_WORKERS: ${{ inputs.parallel_workers }}
+          EVO_SEED: ${{ inputs.random_seed }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          EVO_PREDICTION_DEADLINE: ${{ inputs.deadline }}
+          EVO_CUTOFF: ${{ vars.EVO_CUTOFF }}
+          EVO_CSV_SOURCE: ${{ vars.EVO_CSV_SOURCE }}
+          EVO_VERIFY_SOURCE: ${{ vars.EVO_VERIFY_SOURCE }}
+        run: bash scripts/evo-state.sh

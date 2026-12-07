@@ -1,0 +1,167 @@
+"""EVO-Loto operator entry point."""
+import argparse
+import json
+import os
+import sqlite3
+import sys
+from contextlib import closing
+from pathlib import Path
+
+from . import research
+from .evaluation import null_distribution
+from .mathematics import DOMAINS
+from .prediction import line_notify, predict, settle
+from .storage import connect, history, ingest, validate_history, version
+
+
+def parser():
+    root = argparse.ArgumentParser(prog="evo-loto")
+    root.add_argument("--db", default=os.environ.get("EVO_DB", "evo-loto.sqlite3"))
+    commands = root.add_subparsers(dest="group", required=True)
+    commands.add_parser("init")
+
+    def add(group, actions):
+        nested = commands.add_parser(group).add_subparsers(dest="action", required=True)
+        return {action: nested.add_parser(action) for action in actions}
+
+    data = add("data", ("update", "validate"))
+    data["update"].add_argument("--source", default=os.getenv("EVO_CSV_SOURCE"))
+    data["update"].add_argument("--verify", default=os.getenv("EVO_VERIFY_SOURCE"))
+    methods = add("research", ("plan", "run", "resume", "status", "benchmark"))
+    methods["benchmark"].add_argument("--seed", type=int, default=0)
+    methods["plan"].add_argument("--domain", choices=("all", *DOMAINS), default="all")
+    methods.update({"evolve": add("evolve", ("run",))["run"]})
+    for method in ("run", "resume", "evolve"):
+        command = methods[method]
+        command.add_argument("--domain", choices=("all", *DOMAINS), default="all")
+        command.add_argument("--seed", type=int, default=0)
+        command.add_argument("--budget", type=int, default=24)
+        command.add_argument("--minutes", type=int, default=5)
+        command.add_argument("--workers", type=int, default=1)
+        command.add_argument("--monthly-minutes", type=int, default=60)
+        command.add_argument("--storage-mb", type=int, default=64)
+        command.add_argument("--dry-run", action="store_true")
+    add("evaluate", ("run", "holdout"))["holdout"].add_argument("--seed", type=int, default=0)
+    add("models", ("rank",))
+    forecast = commands.add_parser("predict")
+    forecast.add_argument("--deadline", default=os.getenv("EVO_PREDICTION_DEADLINE"))
+    forecast.add_argument("--tickets", type=int, default=5)
+    forecast.add_argument("--seed", type=int, default=0)
+    forecast.add_argument("--commit", default=os.getenv("GITHUB_SHA"))
+    forecast.add_argument("--dry-run", action="store_true")
+    forecast.add_argument("--notify", action="store_true")
+    for command in add("report", ("daily", "weekly")).values():
+        command.add_argument("--output", type=Path, required=True)
+    add("system", ("doctor",))
+    return root
+
+
+def report(db, output):
+    summary = research.status(db)
+    ranked = research.ranking(db, version(db))
+    rows = ["# EVO-Loto 研究報告", "",
+            "ランダム予測と区別できる予測能力は確認されていません。", "",
+            f"- 生成 {summary['generated']}件", f"- ユニーク {summary['unique']}件",
+            f"- 実評価 {summary['evaluated']}件", f"- ウォークフォワード {summary['walk_forward']}件",
+            f"- 研究計算時間 {summary['worker_seconds']:.2f}秒",
+            "- 理論候補数は未算定", "",
+            "## 数学分野別の評価件数", ""]
+    rows.extend(f"- {domain} {count}件" for domain, count in summary["domains"].items())
+    rows.extend(["", "## 探索期間のモデル成績", "",
+                 "| ID | 数学分野 | 評価回 | 平均一致 | 3+ | 4+ | 5+ | 6 | 回収率 |",
+                 "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"])
+    for spec, metrics, _ in ranked:
+        rates = " | ".join(f"{metrics['rates'][str(k)]:.2%}" for k in range(3, 7))
+        roi = metrics["return_ratio"]
+        ratio = "欠損" if roi is None else f"{roi:.2%}"
+        rows.append(f"| {spec['hypothesis_id'][:12]} | {spec['mathematical_domain']} | "
+                    f"{metrics['start_round']}–{metrics['end_round']} | {metrics['mean']:.3f} | "
+                    f"{rates} | {ratio} |")
+    rows.extend(["", f"1口の無作為予測の理論平均一致数は {36 / 43:.3f} です。",
+                 "", "## 確定予測と前向き評価", ""])
+    for draw, payload, outcome in db.execute(
+        "SELECT f.round, f.payload, o.payload FROM forecasts f LEFT JOIN outcomes o USING(round) "
+        "ORDER BY f.round DESC LIMIT 10"
+    ):
+        forecast = json.loads(payload)
+        rows.append(f"- 第{draw}回 {forecast['created_at']} " +
+                    " / ".join("-".join(map(str, t)) for t in forecast["tickets"]))
+        if outcome:
+            result = json.loads(outcome)
+            rows.append(f"  - 一致数 {result['hits']}。無作為対照 {result['baseline']['hits']}。")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return {"report": str(output)}
+
+
+def dispatch(db, args):
+    group, action = args.group, getattr(args, "action", "")
+    match (group, action):
+        case ("init", _):
+            return {"initialized": True}
+        case ("data", "update"):
+            if not args.source:
+                raise ValueError("CSV source required")
+            result = ingest(db, args.source, args.verify)
+            result["settled"] = settle(db)
+            return result
+        case ("data", "validate"):
+            draws = history(db)
+            return {"draws": len(draws), "discontinuities": validate_history(draws),
+                    "version": version(db)}
+        case ("research", "status"):
+            return research.status(db)
+        case ("research", "plan"):
+            return {"domains": research.status(db)["domains"], "requested": args.domain,
+                    "layouts": 14, "widths": list(range(2, 23))}
+        case ("research", "benchmark"):
+            from .models import generate
+
+            draws = history(db)[:-16]
+            if len(draws) < 32 or validate_history(draws):
+                raise ValueError("benchmark requires continuous historical data")
+            metrics, seconds = research.evaluate_candidate(generate(args.seed, 0), draws, args.seed)
+            return {"metrics": metrics, "seconds": seconds, "null": null_distribution()}
+        case ("research" | "evolve", "run" | "resume"):
+            if args.dry_run:
+                return {"dry_run": True, "domain": args.domain, "budget": args.budget}
+            return research.run(db, args.seed, args.domain, args.budget, args.minutes, args.workers,
+                                group == "evolve", args.monthly_minutes, args.storage_mb)
+        case ("models", "rank"):
+            return {"ranking": research.ranking(db, version(db))}
+        case ("evaluate", "holdout"):
+            return research.evaluate_holdout(db, args.seed)
+        case ("evaluate", "run"):
+            return {"settled": settle(db)}
+        case ("predict", _):
+            if not args.deadline:
+                raise ValueError("prediction deadline required")
+            result = predict(db, args.deadline, args.tickets, args.seed, args.dry_run, args.commit)
+            if args.notify and not args.dry_run:
+                result["line_sent"] = line_notify(
+                    f"ロト6 第{result['round']}回\n{result['tickets']}\n{result['verification']}",
+                    enabled=True)
+            return result
+        case ("report", _):
+            return report(db, args.output)
+        case ("system", "doctor"):
+            integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
+            return {"integrity": integrity, "discontinuities": validate_history(history(db))}
+    raise ValueError("unknown command")
+
+
+def main():
+    args = parser().parse_args()
+    try:
+        with closing(connect(args.db)) as db:
+            result = dispatch(db, args)
+        print(json.dumps(result, ensure_ascii=False, allow_nan=False))
+        return int(bool(result.get("discontinuities") or result.get("rejected")
+                        or result.get("integrity", "ok") != "ok"))
+    except (ValueError, OSError, sqlite3.Error) as error:
+        print(json.dumps({"error": str(error)}, ensure_ascii=False), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

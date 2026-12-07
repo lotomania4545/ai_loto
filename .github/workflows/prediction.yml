@@ -1,0 +1,13 @@
+name: EVO-Loto prediction
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 4 * * 1,4'
+permissions:
+  contents: write
+jobs:
+  operate:
+    if: github.event_name == 'workflow_dispatch' || (vars.ENABLE_EVO_SCHEDULES == 'true')
+    uses: ./.github/workflows/evo-state.yml
+    with:
+      action: predict

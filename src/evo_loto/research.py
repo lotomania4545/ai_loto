@@ -1,0 +1,166 @@
+"""Deterministic checkpoints, bounded worker batches and research ranking."""
+import fcntl
+import json
+import time
+from concurrent.futures import ProcessPoolExecutor
+from itertools import repeat
+from pathlib import Path
+
+from .evaluation import adjust, walk_forward
+from .mathematics import DOMAINS
+from .models import Hypothesis, Model, generate
+from .storage import canonical, digest, history, now, validate_history
+
+PROTOCOL = "walk-v1"
+
+
+def evaluate_candidate(spec, draws, seed):
+    started = time.monotonic()
+    model = Model(spec)
+    stop = len(draws)
+    screen = walk_forward(model, draws, stop - 12, stop, seed, replicates=19)
+    metrics = {"stage": "screened_out", "screen": screen}
+    if screen["mean"] >= 0.5:
+        start = max(16, stop - 64)
+        metrics = {"stage": "walk_forward", **walk_forward(model, draws, start, stop, seed)}
+        metrics["fitness"] = (metrics["excess"] - 0.25 * metrics["stability"]
+                              + 0.2 * metrics["rates"]["5"] - 0.005 * model.get_complexity())
+    return metrics, time.monotonic() - started
+
+
+def ranking(db, data_version, limit=10):
+    rows = db.execute(
+        "SELECT hypothesis, metrics, seconds FROM trials WHERE version=? AND metrics IS NOT NULL",
+        (data_version,))
+    evaluated = [(json.loads(spec), json.loads(metrics), seconds) for spec, metrics, seconds in rows]
+    tested = [entry for entry in evaluated if entry[1]["stage"] == "walk_forward"]
+    correction = adjust([m["p_mc_unadjusted"] if m["stage"] == "walk_forward" else 1.
+                         for _, m, _ in evaluated])
+    for i, (_, result, _) in enumerate(evaluated):
+        if result["stage"] == "walk_forward":
+            result["descriptive_adjustments"] = {key: values[i] for key, values in correction.items()}
+    return sorted(tested, key=lambda item: (-item[1]["fitness"],
+                                            item[0]["hypothesis_id"]))[:limit]
+
+
+def run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False,
+        monthly_minutes=60, storage_mb=64):
+    path = db.execute("PRAGMA database_list").fetchone()[2]
+    arguments = (db, seed, domain, budget, minutes, workers, evolve, monthly_minutes, storage_mb)
+    if not path:
+        return _run(*arguments)
+    with Path(path + ".research.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("research is already running on this SQLite database") from exc
+        return _run(*arguments)
+
+
+def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False,
+        monthly_minutes=60, storage_mb=64):
+    if (domain not in (*DOMAINS, "all") or not 1 <= budget <= 500
+            or not 1 <= minutes <= 20 or not 1 <= workers <= 4
+            or not 0 <= seed < 2**32 or not 1 <= monthly_minutes <= 600
+            or not 1 <= storage_mb <= 128):
+        raise ValueError("invalid domain, seed or research budget")
+    all_draws = history(db)
+    if len(all_draws) < 48 or validate_history(all_draws):
+        raise ValueError("research requires at least 48 continuous chronological draws")
+    # The newest draws are excluded from selection. Only separately committed
+    # forecasts provide independent evidence for this adaptive procedure.
+    draws = all_draws[:-16]
+    data_version = digest(all_draws)
+    scope = canonical([PROTOCOL, seed, domain, evolve])
+    row = db.execute("SELECT MAX(cursor) FROM trials WHERE version=? AND scope=?",
+                     (data_version, scope)).fetchone()
+    cursor = 0 if row[0] is None else row[0] + 1
+    month = now()[:7]
+    deadline = time.monotonic() + 60 * minutes
+    processed = 0
+    reason = "candidate_budget"
+    pool = ProcessPoolExecutor(max_workers=workers) if workers > 1 else None
+    try:
+        while processed < budget:
+            consumed = db.execute("SELECT COALESCE(SUM(seconds),0) FROM trials WHERE month=?",
+                                  (month,)).fetchone()[0]
+            pages = db.execute("PRAGMA page_count").fetchone()[0]
+            page_size = db.execute("PRAGMA page_size").fetchone()[0]
+            if (time.monotonic() >= deadline or consumed >= monthly_minutes * 60
+                    or pages * page_size >= storage_mb * 1024**2):
+                reason = "resource_budget"
+                break
+            batch = min(workers, budget - processed)
+            parents = tuple(Model.deserialize(s).spec for s, _, _ in ranking(db, data_version, 4)
+                            ) if evolve else ()
+            candidates = [generate(seed, cursor + offset, domain, parents, now())
+                          for offset in range(batch)]
+            pending: dict[str, Hypothesis] = {}
+            for spec in candidates:
+                identifier = spec.hypothesis_id
+                prior = db.execute(
+                    "SELECT 1 FROM trials WHERE version=? AND model_id=? AND metrics IS NOT NULL",
+                    (data_version, identifier)).fetchone()
+                if not prior:
+                    pending.setdefault(identifier, spec)
+            if pool:
+                results = pool.map(evaluate_candidate, pending.values(), repeat(draws), repeat(seed))
+            else:
+                results = (evaluate_candidate(spec, draws, seed) for spec in pending.values())
+            evaluated = dict(zip(pending, results, strict=True))
+            with db:
+                for offset, spec in enumerate(candidates):
+                    metrics, seconds = evaluated.pop(spec.hypothesis_id, (None, 0.))
+                    db.execute("INSERT INTO trials VALUES (?,?,?,?,?,?,?,?)",
+                               (data_version, scope, cursor + offset, canonical(Model(spec).serialize()),
+                                spec.hypothesis_id, canonical(metrics) if metrics else None,
+                                seconds, month))
+            cursor += batch
+            processed += batch
+    finally:
+        if pool:
+            pool.shutdown(cancel_futures=True)
+    return {"version": data_version, "cursor": cursor, "processed": processed, "stop": reason}
+
+
+def status(db):
+    generated, unique, tested, seconds = db.execute(
+        "SELECT COUNT(*), COUNT(DISTINCT model_id), COUNT(metrics), COALESCE(SUM(seconds),0) "
+        "FROM trials").fetchone()
+    domains = dict.fromkeys(DOMAINS, 0)
+    full = 0
+    for payload, metrics in db.execute("SELECT hypothesis, metrics FROM trials WHERE metrics IS NOT NULL"):
+        domains[json.loads(payload)["mathematical_domain"]] += 1
+        full += json.loads(metrics)["stage"] == "walk_forward"
+    return {"generated": generated, "unique": unique, "evaluated": tested, "walk_forward": full,
+            "worker_seconds": seconds, "domains": domains}
+
+
+def evaluate_holdout(db, seed=0):
+    """Evaluate one preselected candidate on a reserved range, once."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        draws = history(db)
+        if len(draws) < 48 or validate_history(draws):
+            raise ValueError("holdout requires continuous chronological data")
+        boundary = len(draws) - 16
+        start, end = draws[boundary][0], draws[-1][0]
+        prior = db.execute("SELECT 1 FROM holdouts WHERE start_round<=? AND end_round>=?",
+                           (end, start)).fetchone()
+        if prior:
+            raise ValueError("holdout overlaps a previously evaluated range")
+        for payload, in db.execute("SELECT metrics FROM trials WHERE metrics IS NOT NULL"):
+            metrics = json.loads(payload)
+            evaluation = metrics["screen"] if metrics["stage"] == "screened_out" else metrics
+            if evaluation["start_round"] <= end and evaluation["end_round"] >= start:
+                raise ValueError("holdout overlaps an earlier research range")
+        data_version = digest(draws)
+        tested = ranking(db, data_version, 1)
+        if not tested:
+            raise ValueError("no model selected for this dataset")
+        spec = tested[0][0]
+        metrics = walk_forward(Model.deserialize(spec), draws, boundary, len(draws), seed)
+        identifier = spec["hypothesis_id"]
+        db.execute("INSERT INTO holdouts VALUES (?,?,?,?,?,?)",
+                   (start, end, now(), identifier, data_version, canonical(metrics)))
+    return {"hypothesis_id": identifier, "data_version": data_version, "holdout": metrics}

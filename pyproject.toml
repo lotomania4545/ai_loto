@@ -50,8 +50,11 @@ Homepage = "https://github.com/lotomania4545/ai_loto"
 Repository = "https://github.com/lotomania4545/ai_loto"
 Issues = "https://github.com/lotomania4545/ai_loto/issues"
 
-[tool.setuptools]
-packages = ["src"]
+[project.scripts]
+evo-loto = "src.evo_loto.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["src", "src.*"]
 
 [tool.setuptools.package-data]
 src = ["configs/*.yaml"]
@@ -90,3 +93,6 @@ exclude_lines = [
     "if __name__ == .__main__.:",
     "if TYPE_CHECKING:",
 ]
+
+[dependency-groups]
+evo-ci = ["pytest==8.3.5", "ruff==0.11.13", "mypy==1.16.1"]

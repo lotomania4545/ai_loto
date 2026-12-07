@@ -1,0 +1,46 @@
+name: EVO-Loto manual control
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [research, predict, report, doctor]
+        default: research
+      research_domain:
+        type: string
+        default: all
+      search_budget:
+        type: number
+        default: 24
+      max_runtime_minutes:
+        type: number
+        default: 5
+      parallel_workers:
+        type: number
+        default: 1
+      resume:
+        type: boolean
+        default: true
+      dry_run:
+        type: boolean
+        default: true
+      random_seed:
+        type: number
+        default: 0
+      deadline:
+        type: string
+        description: Explicit ISO 8601 prediction deadline with timezone
+permissions:
+  contents: write
+jobs:
+  operate:
+    uses: ./.github/workflows/evo-state.yml
+    with:
+      action: ${{ inputs.action == 'research' && inputs.resume && 'resume' || inputs.action }}
+      research_domain: ${{ inputs.research_domain }}
+      search_budget: ${{ inputs.search_budget }}
+      max_runtime_minutes: ${{ inputs.max_runtime_minutes }}
+      parallel_workers: ${{ inputs.parallel_workers }}
+      dry_run: ${{ inputs.dry_run }}
+      random_seed: ${{ inputs.random_seed }}
+      deadline: ${{ inputs.deadline }}

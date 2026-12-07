@@ -311,3 +311,26 @@ lotomania4545
 ---
 
 *Last updated: 2026-08-11*
+
+## EVO-Loto 研究 CLI
+
+Python 3.12 のリポジトリルートから標準ライブラリだけで実行できます。
+
+    python -m src.evo_loto.cli init
+    python -m src.evo_loto.cli data update --source ./loto6.csv --verify ./official-normalized.csv
+    python -m src.evo_loto.cli data validate
+    python -m src.evo_loto.cli research run --budget 24 --workers 2
+    python -m src.evo_loto.cli research resume --budget 24 --workers 2
+    python -m src.evo_loto.cli report weekly --output reports/evo-loto.md
+
+CSV の必須ヘッダーは **round,date,n1,n2,n3,n4,n5,n6,bonus** です。日付は ISO 形式です。winners1〜winners5、prize1〜prize5、carryover は整数または空欄です。本数字は集合として保存します。ローカルファイルとリダイレクトなしの HTTPS CSV が使用できます。LAT とみずほ銀行の利用条件・形式は未確認です。公式照合には公式情報から整形した CSV が必要です。
+
+### GitHub からの操作
+
+状態保存と定期ジョブは初期状態で無効です。Actions 無料枠とデータ公開条件を確認してから、Actions Variables の **ENABLE_EVO_STATE_WRITES** を true にしてください。既定ブランチの Actions → **EVO-Loto manual control** → **Run workflow** から操作できます。定期実行は **ENABLE_EVO_SCHEDULES**、定期研究・進化はさらに **ENABLE_SCHEDULED_RESEARCH** を使用します。
+
+状態と REPORT.md は **evo-state** ブランチに保存します。研究の再開には同じデータ版、シード、分野を使用します。ローカルでは最後にコミットしたバッチから、Actions のキャンセル後は最後に push できた状態から再開します。
+
+データ更新の **EVO_CSV_SOURCE** と照合の **EVO_VERIFY_SOURCE** には確認済み CSV を指定します。予測には対象回の当日（日本時間）の ISO 8601 締切、または定期実行用の **EVO_CUTOFF**（日本時間 HH:MM:SS）が必要です。休日変更、直前回の取り込み、実際の発表日程を確認して運用してください。
+
+実装別の状態と次回開始地点は [進捗](docs/PROGRESS.md) と [引き継ぎ](docs/HANDOVER.md) に記載しています。
