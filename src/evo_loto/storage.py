@@ -47,6 +47,20 @@ def connect(path):
             round INTEGER PRIMARY KEY, created_at TEXT NOT NULL, payload TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS outcomes (
             round INTEGER PRIMARY KEY, evaluated_at TEXT NOT NULL, payload TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS competitions (
+            id INTEGER PRIMARY KEY, start_round INTEGER NOT NULL UNIQUE, end_round INTEGER NOT NULL,
+            registered_at TEXT NOT NULL, candidate TEXT NOT NULL, incumbent TEXT,
+            decision TEXT, decided_at TEXT);
+        CREATE TRIGGER IF NOT EXISTS competition_registration BEFORE UPDATE ON competitions
+            WHEN new.id != old.id OR new.start_round != old.start_round
+                OR new.end_round != old.end_round OR new.registered_at != old.registered_at
+                OR new.candidate != old.candidate OR new.incumbent IS NOT old.incumbent
+                OR old.decision IS NOT NULL
+            BEGIN SELECT RAISE(ABORT, 'immutable competition registration or decision'); END;
+        CREATE TRIGGER IF NOT EXISTS competition_delete BEFORE DELETE ON competitions
+            BEGIN SELECT RAISE(ABORT, 'immutable competition'); END;
+        CREATE TABLE IF NOT EXISTS research_experiments (
+            id TEXT PRIMARY KEY, created_at TEXT NOT NULL, protocol TEXT NOT NULL, payload TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS holdouts (
             start_round INTEGER NOT NULL, end_round INTEGER NOT NULL, created_at TEXT NOT NULL,
             model_id TEXT NOT NULL, version TEXT NOT NULL, metrics TEXT NOT NULL,

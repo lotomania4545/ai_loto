@@ -11,7 +11,15 @@ from .mathematics import DOMAINS
 from .models import Hypothesis, Model, generate
 from .storage import canonical, digest, history, now, validate_history
 
-PROTOCOL = "walk-v1"
+PROTOCOL = "walk-v2"
+
+
+def eligible_history(db, draws):
+    """Never reuse a consumed holdout as a research feature or target."""
+    last_reserved = db.execute("SELECT MAX(end_round) FROM holdouts").fetchone()[0]
+    if last_reserved is None:
+        return draws
+    return [draw for draw in draws if draw[0] > last_reserved]
 
 
 def evaluate_candidate(spec, draws, seed):
@@ -30,8 +38,9 @@ def evaluate_candidate(spec, draws, seed):
 
 def ranking(db, data_version, limit=10):
     rows = db.execute(
-        "SELECT hypothesis, metrics, seconds FROM trials WHERE version=? AND metrics IS NOT NULL",
-        (data_version,))
+        "SELECT hypothesis, metrics, seconds FROM trials WHERE version=? AND metrics IS NOT NULL "
+        "AND json_extract(scope, '$[0]')=?",
+        (data_version, PROTOCOL))
     evaluated = [(json.loads(spec), json.loads(metrics), seconds) for spec, metrics, seconds in rows]
     tested = [entry for entry in evaluated if entry[1]["stage"] == "walk_forward"]
     correction = adjust([m["p_mc_unadjusted"] if m["stage"] == "walk_forward" else 1.
@@ -65,11 +74,12 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
             or not 1 <= storage_mb <= 128):
         raise ValueError("invalid domain, seed or research budget")
     all_draws = history(db)
-    if len(all_draws) < 48 or validate_history(all_draws):
-        raise ValueError("research requires at least 48 continuous chronological draws")
+    eligible = eligible_history(db, all_draws)
+    if len(eligible) < 48 or validate_history(eligible):
+        raise ValueError("research requires at least 48 continuous draws after the last used holdout")
     # The newest draws are excluded from selection. Only separately committed
     # forecasts provide independent evidence for this adaptive procedure.
-    draws = all_draws[:-16]
+    draws = eligible[:-16]
     data_version = digest(all_draws)
     scope = canonical([PROTOCOL, seed, domain, evolve])
     row = db.execute("SELECT MAX(cursor) FROM trials WHERE version=? AND scope=?",
@@ -99,8 +109,9 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
             for spec in candidates:
                 identifier = spec.hypothesis_id
                 prior = db.execute(
-                    "SELECT 1 FROM trials WHERE version=? AND model_id=? AND metrics IS NOT NULL",
-                    (data_version, identifier)).fetchone()
+                    "SELECT 1 FROM trials WHERE version=? AND model_id=? AND metrics IS NOT NULL "
+                    "AND json_extract(scope, '$[0]')=?",
+                    (data_version, identifier, PROTOCOL)).fetchone()
                 if not prior:
                     pending.setdefault(identifier, spec)
             if pool:
@@ -159,7 +170,10 @@ def evaluate_holdout(db, seed=0):
         if not tested:
             raise ValueError("no model selected for this dataset")
         spec = tested[0][0]
-        metrics = walk_forward(Model.deserialize(spec), draws, boundary, len(draws), seed)
+        eligible = eligible_history(db, draws)
+        if len(eligible) < 48:
+            raise ValueError("holdout requires 48 draws after the last used holdout")
+        metrics = walk_forward(Model.deserialize(spec), eligible, len(eligible) - 16, len(eligible), seed)
         identifier = spec["hypothesis_id"]
         db.execute("INSERT INTO holdouts VALUES (?,?,?,?,?,?)",
                    (start, end, now(), identifier, data_version, canonical(metrics)))

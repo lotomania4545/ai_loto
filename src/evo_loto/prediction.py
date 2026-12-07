@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from random import Random
 from zoneinfo import ZoneInfo
 
+from . import champion
 from .evaluation import match_results, random_tickets
 from .models import Model
 from .research import ranking
@@ -35,20 +36,35 @@ def predict(db, deadline, tickets=5, seed=0, dry_run=False, commit=None):
         if not dry_run and not commit:
             raise ValueError("commit ID required to finalize forecast")
         data_version = digest(draws)
-        ranked = ranking(db, data_version, 1)
-        if ranked:
-            spec, metrics, _ = ranked[0]
-            candidates = Model.deserialize(spec).fit([d[2] for d in draws]).predict_candidates(tickets)
-        else:
-            spec = metrics = None
-            candidates = random_tickets(Random(f"{seed}:{target}"), tickets)
+        ranked = ranking(db, data_version, 10)
+        promoted = champion.current(db)
+        competition = champion.active(db, target, ranked, dry_run)
+        metrics = ranked[0][1] if ranked and not promoted else None
+        spec = promoted or (ranked[0][0] if ranked else None)
+        prior = [draw[2] for draw in draws]
+
+        def tickets_for(model, count):
+            return Model.deserialize(model).fit(prior).predict_candidates(count)
+
+        control = random_tickets(Random(f"control-v1:{seed}:{target}"), tickets)
+        candidates = tickets_for(spec, tickets) if spec else random_tickets(
+            Random(f"{seed}:{target}"), tickets)
+        pre_registered = None
+        if competition:
+            identifier, challenger, incumbent = competition
+            pre_registered = {"id": identifier, "candidate": list(tickets_for(challenger, 1)[0]),
+                              "incumbent": list(tickets_for(incumbent, 1)[0]) if incumbent else None}
         created_at = now()
         if datetime.fromisoformat(created_at) >= cutoff:
             raise ValueError("deadline passed during forecast generation")
         payload = {"round": target, "created_at": created_at, "deadline": cutoff.isoformat(),
                    "tickets": [list(t) for t in candidates], "data_version": data_version,
                    "model": spec, "historical_selection_metrics": metrics, "commit": commit,
-                   "verification": "ランダム予測と区別できる予測能力は確認されていません。"}
+                   "control_tickets": [list(ticket) for ticket in control],
+                   "competition": pre_registered,
+                   "verification": ("前向き評価の昇格基準を満たした Champion を使用。"
+                                    if promoted else
+                                    "ランダム予測と区別できる予測能力は確認されていません。")}
         if not dry_run:
             db.execute("INSERT INTO forecasts VALUES (?,?,?)", (target, created_at, canonical(payload)))
         return payload
@@ -58,7 +74,8 @@ def settle(db):
     count = 0
     with db:
         db.execute("BEGIN IMMEDIATE")
-        for draw in history(db):
+        draws = history(db)
+        for draw in draws:
             row = db.execute("SELECT payload FROM forecasts WHERE round=?", (draw[0],)).fetchone()
             if row:
                 forecast = json.loads(row[0])
@@ -67,10 +84,24 @@ def settle(db):
                 if draw[1] != day:
                     continue
                 result = match_results(forecast["tickets"], draw)
-                control = random_tickets(Random(digest(forecast)), len(forecast["tickets"]))
+                control = forecast.get("control_tickets")
+                if control is None:
+                    control = random_tickets(Random(digest(forecast)), len(forecast["tickets"]))
                 result["baseline"] = match_results(control, draw)
+                competition = forecast.get("competition")
+                if competition:
+                    actual = set(draw[2])
+                    result["competition"] = {
+                        "id": competition["id"],
+                        "candidate": len(actual.intersection(competition["candidate"])),
+                        "baseline": result["baseline"]["hits"][0],
+                        "incumbent": (len(actual.intersection(competition["incumbent"]))
+                                      if competition["incumbent"] else None),
+                    }
                 count += db.execute("INSERT OR IGNORE INTO outcomes VALUES (?,?,?)",
                                     (draw[0], now(), canonical(result))).rowcount
+        if draws and not validate_history(draws):
+            champion.close_finished(db, draws[-1][0])
     return count
 
 

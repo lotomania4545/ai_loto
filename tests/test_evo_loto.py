@@ -80,6 +80,8 @@ class EvoLotoTest(unittest.TestCase):
         self.assertEqual(result["holdout"]["start_round"], 49)
         with self.assertRaisesRegex(ValueError, "overlaps"):
             evaluate_holdout(self.db)
+        with self.assertRaisesRegex(ValueError, "after the last used holdout"):
+            run(self.db, budget=1)
 
     def test_immutable_and_prospective(self):
         tokyo = ZoneInfo("Asia/Tokyo")

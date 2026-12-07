@@ -7,7 +7,8 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-from . import research
+from . import champion, research
+from .experiments import negative_control
 from .evaluation import null_distribution
 from .mathematics import DOMAINS
 from .prediction import line_notify, predict, settle
@@ -45,7 +46,12 @@ def parser():
         command.add_argument("--storage-mb", type=int, default=64)
         command.add_argument("--dry-run", action="store_true")
     add("evaluate", ("run", "holdout"))["holdout"].add_argument("--seed", type=int, default=0)
-    add("models", ("rank",))
+    control = add("experiment", ("negative-control",))["negative-control"]
+    control.add_argument("--budget", type=int, default=12)
+    control.add_argument("--replicates", type=int, default=19)
+    control.add_argument("--seed", type=int, default=0)
+    control.add_argument("--evolve", action="store_true")
+    add("models", ("rank", "champion"))
     forecast = commands.add_parser("predict")
     forecast.add_argument("--deadline", default=os.getenv("EVO_PREDICTION_DEADLINE"))
     forecast.add_argument("--tickets", type=int, default=5)
@@ -63,7 +69,7 @@ def report(db, output):
     summary = research.status(db)
     ranked = research.ranking(db, version(db))
     rows = ["# EVO-Loto 研究報告", "",
-            "ランダム予測と区別できる予測能力は確認されていません。", "",
+
             f"- 生成 {summary['generated']}件", f"- ユニーク {summary['unique']}件",
             f"- 実評価 {summary['evaluated']}件", f"- ウォークフォワード {summary['walk_forward']}件",
             f"- 研究計算時間 {summary['worker_seconds']:.2f}秒",
@@ -92,6 +98,20 @@ def report(db, output):
         if outcome:
             result = json.loads(outcome)
             rows.append(f"  - 一致数 {result['hits']}。無作為対照 {result['baseline']['hits']}。")
+    selection = champion.status(db)
+    rows.extend(["", "## Champion / Challenger", "",
+                 f"- Champion {selection['champion'] or '未昇格'}"])
+    for entry in selection["competitions"][:10]:
+        status = entry["decision"]["status"] if entry["decision"] else "前向き評価中"
+        rows.append(f"- 第{entry['start_round']}〜{entry['end_round']}回 "
+                    f"{entry['challenger'][:12]} {status}")
+    experiments = db.execute("SELECT payload FROM research_experiments ORDER BY created_at DESC LIMIT 1")
+    latest = experiments.fetchone()
+    if latest:
+        control = json.loads(latest[0])
+        rows.extend(["", "## 探索の負の対照", "",
+                     f"- 模擬履歴 {control['simulated_searches']}件、"
+                     f"各{control['candidates_per_search']}候補、Monte Carlo p={control['p_mc']:.3f}"])
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("\n".join(rows) + "\n", encoding="utf-8")
     return {"report": str(output)}
@@ -118,7 +138,7 @@ def dispatch(db, args):
         case ("research", "benchmark"):
             from .models import generate
 
-            draws = history(db)[:-16]
+            draws = research.eligible_history(db, history(db))[:-16]
             if len(draws) < 32 or validate_history(draws):
                 raise ValueError("benchmark requires continuous historical data")
             metrics, seconds = research.evaluate_candidate(generate(args.seed, 0), draws, args.seed)
@@ -128,6 +148,10 @@ def dispatch(db, args):
                 return {"dry_run": True, "domain": args.domain, "budget": args.budget}
             return research.run(db, args.seed, args.domain, args.budget, args.minutes, args.workers,
                                 group == "evolve", args.monthly_minutes, args.storage_mb)
+        case ("models", "champion"):
+            return champion.status(db)
+        case ("experiment", "negative-control"):
+            return negative_control(db, args.budget, args.replicates, args.seed, args.evolve)
         case ("models", "rank"):
             return {"ranking": research.ranking(db, version(db))}
         case ("evaluate", "holdout"):

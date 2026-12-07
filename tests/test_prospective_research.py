@@ -1,0 +1,89 @@
+import json
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timedelta
+from random import Random
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from src.evo_loto import champion
+from src.evo_loto.experiments import negative_control
+from src.evo_loto.models import Model, generate
+from src.evo_loto.prediction import predict, settle
+from src.evo_loto.research import run
+from src.evo_loto.storage import canonical, connect, now
+
+
+def load_draws(db, last_day, count=64):
+    rng = Random(43)
+    for number in range(1, count + 1):
+        day = last_day - timedelta(days=count - number)
+        *numbers, bonus = rng.sample(range(1, 44), 7)
+        db.execute("INSERT INTO draws VALUES (?,?,?,?,?,?,?,?)",
+                   (number, day.isoformat(), canonical(sorted(numbers)), bonus, "{}", "fixture", "", now()))
+    db.commit()
+
+
+def test_prediction_preregisters_frozen_models_and_control():
+    tokyo = ZoneInfo("Asia/Tokyo")
+    cutoff = datetime.now(tokyo).replace(hour=23, minute=59, second=59, microsecond=999999)
+    with closing(connect(":memory:")) as db:
+        load_draws(db, cutoff.date() - timedelta(days=1))
+        run(db, budget=4)
+        predict(db, cutoff.isoformat(), dry_run=True)
+        assert champion.status(db)["competitions"] == []
+        forecast = predict(db, cutoff.isoformat(), commit="test")
+        assert len(forecast["control_tickets"]) == 5
+        entry = champion.status(db)["competitions"][0]
+        assert (entry["start_round"], entry["end_round"]) == (65, 128)
+        assert predict(db, cutoff.isoformat(), seed=999) == forecast
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute("UPDATE competitions SET end_round=130")
+        db.rollback()
+        db.execute("INSERT INTO draws VALUES (?,?,?,?,?,?,?,?)",
+                   (65, cutoff.date().isoformat(), canonical([1, 2, 3, 4, 5, 6]),
+                    7, "{}", "fixture", "", now()))
+        db.commit()
+        assert settle(db) == 1
+        outcome = json.loads(db.execute("SELECT payload FROM outcomes WHERE round=65").fetchone()[0])
+        assert outcome["competition"]["id"] == entry["id"]
+        assert outcome["competition"]["baseline"] == outcome["baseline"]["hits"][0]
+        assert champion.current(db) is None
+
+
+def test_promotion_requires_closed_cohort_evidence_and_records_incumbent():
+    candidate = Model(generate(9, 0)).serialize()
+    replacement = Model(generate(9, 1)).serialize()
+    with closing(connect(":memory:")) as db:
+        first = champion.active(db, 1, [(candidate, {}, 0.)], False)
+        assert first[1] == candidate
+        for number in range(1, 65):
+            result = {"competition": {"id": first[0], "candidate": 2, "baseline": 0}}
+            db.execute("INSERT INTO outcomes VALUES (?,?,?)", (number, now(), canonical(result)))
+        champion.close_finished(db, 63)
+        assert champion.current(db) is None
+        champion.close_finished(db, 64)
+        assert canonical(champion.current(db)) == canonical(candidate)
+        second = champion.active(db, 65, [(replacement, {}, 0.)], False)
+        assert canonical(second[2]) == canonical(candidate)
+        for number in range(65, 129):
+            result = {"competition": {"id": second[0], "candidate": 1, "baseline": 0, "incumbent": 2}}
+            db.execute("INSERT INTO outcomes VALUES (?,?,?)", (number, now(), canonical(result)))
+        champion.close_finished(db, 128)
+        assert canonical(champion.current(db)) == canonical(candidate)
+        assert champion.status(db)["competitions"][0]["decision"]["status"] == "not_promoted"
+
+
+def test_negative_control_is_reproducible_and_isolated():
+    with closing(connect(":memory:")) as db:
+        load_draws(db, datetime.now().date())
+        result = negative_control(db, budget=3, replicates=3, seed=42, evolve=True)
+        assert result == negative_control(db, budget=3, replicates=3, seed=42, evolve=True)
+        assert len(result["null_max_fitness"]) == 3
+        assert 0.25 <= result["p_mc"] <= 1
+        assert db.execute("SELECT COUNT(*) FROM trials").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM research_experiments").fetchone()[0] == 1
+    with closing(connect(":memory:")) as db:
+        load_draws(db, datetime.now().date())
+        assert result == negative_control(db, budget=3, replicates=3, seed=42, evolve=True)
