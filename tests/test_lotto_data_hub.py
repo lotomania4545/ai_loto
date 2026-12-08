@@ -94,3 +94,25 @@ def test_partial_reference_audit_preserves_database_and_flags_differences(tmp_pa
     result = subprocess.run(command, capture_output=True, check=True)
     assert json.loads(result.stdout)["matched"] == 1
     assert database.read_bytes() == original
+
+
+def test_default_hub_audit_flags_rounds_missing_on_either_side(monkeypatch, tmp_path, capsys):
+    from src.evo_loto.cli import main
+
+    database = tmp_path / "state.sqlite3"
+    records = [record(), record(2, "2000-10-12")]
+    with patch("src.evo_loto.storage.read_source", return_value=json.dumps(records)) as load:
+        with closing(connect(database)) as db:
+            ingest(db, "lotto-data-hub")
+        original = database.read_bytes()
+        monkeypatch.setattr("sys.argv", ["evo-loto", "--db", str(database), "data", "audit"])
+        assert main() == 0
+        assert json.loads(capsys.readouterr().out)["matched"] == 2
+        load.return_value = json.dumps(records[:1])
+        assert main() == 1
+        assert json.loads(capsys.readouterr().out)["missing_from_reference"] == [2]
+        load.return_value = json.dumps([*records, record(3, "2000-10-19")])
+        assert main() == 1
+        assert json.loads(capsys.readouterr().out)["missing_from_database"] == [3]
+        load.assert_called_with(LOTTO_DATA_HUB)
+    assert database.read_bytes() == original

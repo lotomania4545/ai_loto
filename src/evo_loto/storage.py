@@ -179,6 +179,8 @@ def hub_rows(content):
 
 
 def source_rows(location):
+    if location == "lotto-data-hub":
+        location = LOTTO_DATA_HUB
     required = {"round", "date", "bonus", *(f"n{i}" for i in range(1, 7))}
     content = read_source(location)
     if location == LOTTO_DATA_HUB:
@@ -207,10 +209,13 @@ def audit_draws(db, source):
     missing = sorted(reference.keys() - stored.keys())
     mismatches = sorted(number for number in reference.keys() & stored.keys()
                         if reference[number] != stored[number])
+    full_history = source in ("lotto-data-hub", LOTTO_DATA_HUB)
+    missing_from_reference = sorted(stored.keys() - reference.keys()) if full_history else []
     return {"reference_draws": len(reference), "matched": len(reference) - len(missing) - len(mismatches),
             "first_round": min(reference), "last_round": max(reference),
             "missing_from_database": missing, "mismatches": mismatches,
-            "rejected": len(missing) + len(mismatches)}
+            "missing_from_reference": missing_from_reference,
+            "rejected": len(missing) + len(mismatches) + len(missing_from_reference)}
 
 
 def ingest(db, source, verification=None):

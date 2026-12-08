@@ -60,7 +60,8 @@ def parser():
         help="data source (default: lotto-data-hub). Accepts a local or HTTPS CSV.",
     )
     data["update"].add_argument("--verify", default=os.getenv("EVO_VERIFY_SOURCE"))
-    data["audit"].add_argument("--reference", required=True, help="Local or HTTPS verification CSV")
+    data["audit"].add_argument("--reference", default="lotto-data-hub",
+                               help="Verification source (default: lotto-data-hub), or a local or HTTPS CSV")
     methods = add("research", ("plan", "run", "resume", "status", "benchmark"))
     methods["benchmark"].add_argument("--seed", type=int, default=0)
     methods["plan"].add_argument("--domain", choices=("all", *DOMAINS), default="all")

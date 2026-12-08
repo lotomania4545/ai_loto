@@ -38,3 +38,5 @@ LINE設定を有効にすると、既定ブランチのデータ更新・予測�
 ### 外部資料との抽選履歴照合
 
 `evo-loto --db evo-loto.sqlite3 data audit --reference reference.csv` で保存済み履歴を照合できる。CSVには `round,date,n1,n2,n3,n4,n5,n6,bonus` を用意する。直近分だけの資料も使用できる。日付、本数字、ボーナス数字を比較し、保存側の欠落回と不一致回をJSONに出す。差があれば終了コード1、入力異常は2。SQLiteは読み取り専用で開く。
+
+参照先を省略した `evo-loto --db evo-loto.sqlite3 data audit` は、現在配信されている lotto-data-hub の全履歴と照合する。どちらか一方にしかない回と、両方にあって値が異なる回を報告する。別の資料と比較する場合は `--reference` でCSVを指定する。
