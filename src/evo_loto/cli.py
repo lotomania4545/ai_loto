@@ -89,6 +89,7 @@ def parser():
     nested.add_argument("--inner-rounds", type=int, default=16)
     nested.add_argument("--outer-rounds", type=int, default=8)
     nested.add_argument("--train-window", type=int)
+    nested.add_argument("--end-round", type=int, help="Last outer evaluation round")
     holdout.add_argument("--seed", type=int, default=0)
     holdout.add_argument("--ensemble-members", type=int, default=0)
     holdout.add_argument("--ensemble-mode", choices=ENSEMBLE_MODES, default="rank")
@@ -279,7 +280,7 @@ def dispatch(db, args):
         case ("evaluate", "nested"):
             return nested_validation(db, seed=args.seed, domain=args.domain, strategy=args.strategy,
                                      candidates=args.candidates, folds=args.folds, inner_rounds=args.inner_rounds,
-                                     outer_rounds=args.outer_rounds, train_window=args.train_window)
+                                     outer_rounds=args.outer_rounds, train_window=args.train_window, end_round=args.end_round)
         case ("evaluate", "holdout"):
             return research.evaluate_holdout(db, args.seed, args.ensemble_members,
                                              args.ensemble_mode, args.ticket_policy, args.train_window)

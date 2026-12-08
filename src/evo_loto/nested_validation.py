@@ -14,7 +14,7 @@ NESTED_STRATEGIES = ("coverage", "grid", "random")
 
 
 def prepare_nested(db, *, seed=0, domain="all", strategy="grid", candidates=8, folds=4,
-                      inner_rounds=16, outer_rounds=8, train_window=None):
+                      inner_rounds=16, outer_rounds=8, train_window=None, end_round=None):
     validate_train_window(train_window)
     if (not 0 <= seed < 2**32 or domain not in (*DOMAINS, "all") or strategy not in NESTED_STRATEGIES
             or not 2 <= candidates <= 24 or not 2 <= folds <= 8
@@ -26,6 +26,12 @@ def prepare_nested(db, *, seed=0, domain="all", strategy="grid", candidates=8, f
     # Keep the final reserve out of both the outer and inner loops.
     eligible = eligible_history(db, history(db))
     draws = eligible[:-16]
+    if end_round is not None:
+        if type(end_round) is not int or not draws or not draws[0][0] <= end_round <= draws[-1][0]:
+            raise ValueError("end round must be within eligible history before the final reserve")
+        draws = [draw for draw in draws if draw[0] <= end_round]
+        if draws[-1][0] != end_round:
+            raise ValueError("end round is missing from eligible history")
     boundary = len(draws) - folds * outer_rounds
     if boundary - inner_rounds < 16 or validate_history(eligible):
         raise ValueError("insufficient continuous history for the nested folds")
@@ -33,6 +39,8 @@ def prepare_nested(db, *, seed=0, domain="all", strategy="grid", candidates=8, f
     settings = {"seed": seed, "domain": domain, "strategy": strategy, "candidates": candidates,
                 "folds": folds, "inner_rounds": inner_rounds, "outer_rounds": outer_rounds,
                 "train_window": train_window}
+    if end_round is not None:
+        settings["end_round"] = end_round
     identifier = digest([NESTED_PROTOCOL, PROTOCOL, data_version, settings])
     return draws, settings, identifier, data_version
 

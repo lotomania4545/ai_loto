@@ -58,8 +58,10 @@ def main():
     parser.add_argument("--strategy", choices=NESTED_STRATEGIES,
                         default=os.getenv("EVO_NESTED_STRATEGY", "grid"))
     parser.add_argument("--train-window", type=int, default=os.getenv("EVO_NESTED_TRAIN_WINDOW") or None)
+    parser.add_argument("--end-round", type=int, default=os.getenv("EVO_NESTED_END_ROUND") or None)
     args = parser.parse_args()
-    options = {"strategy": args.strategy, "train_window": args.train_window}
+    options = {"strategy": args.strategy, "train_window": args.train_window,
+               "end_round": args.end_round}
     if args.command == "worker":
         uri = args.db.resolve().as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as db:

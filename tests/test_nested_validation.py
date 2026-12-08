@@ -72,7 +72,7 @@ def test_holdout_rolling_window_is_frozen_for_all_comparators():
         assert metrics["same_mode_rank_tickets"]["train_window"] == 20
 
 
-@pytest.mark.parametrize("options", [{}, {"strategy": "random", "train_window": 20}])
+@pytest.mark.parametrize("options", [{}, {"strategy": "random", "train_window": 20, "end_round": 64}])
 def test_distributed_nested_matches_serial_and_rejects_incomplete_or_stale_results(options):
     from src.evo_loto.distributed import merge, worker
 
@@ -92,3 +92,15 @@ def test_distributed_nested_matches_serial_and_rejects_incomplete_or_stale_resul
         db.execute("UPDATE draws SET numbers=? WHERE round=48", (canonical([1, 2, 3, 4, 5, 6]),))
         with pytest.raises(ValueError, match="identity"):
             merge(db, [first, second], **options)
+
+
+def test_explicit_end_round_excludes_later_outcomes_and_preserves_reserve():
+    with closing(connect(":memory:")) as db:
+        load_draws(db, date(2026, 1, 1), count=80)
+        options = {"folds": 2, "end_round": 60, "candidates": 2}
+        result = nested_validation(db, **options)
+        assert result["splits"][-1]["outer"]["end_round"] == 60
+        with pytest.raises(ValueError, match="final reserve"):
+            nested_validation(db, folds=2, end_round=65)
+        db.execute("UPDATE draws SET numbers=? WHERE round=61", (canonical([1, 2, 3, 4, 5, 6]),))
+        assert nested_validation(db, **options) == result
