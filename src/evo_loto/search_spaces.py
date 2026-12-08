@@ -9,7 +9,7 @@ from .tree_learning import TREE_LEARNERS
 from .mathematics import DOMAINS, LAYOUTS
 from .models import BINARY, Hypothesis, generate
 
-STRATEGIES = ("coverage", "grid", "random", "beam", "bayesian", "ml", "tree")
+STRATEGIES = ("coverage", "grid", "random", "beam", "bayesian", "ml", "tree", "anneal", "differential")
 WINDOWS = (8, 26, 104)
 LAGS = (1, 2, 4)
 FORMULAS = ("x", ("sub", 0, "x"))
@@ -35,7 +35,7 @@ def space_size(strategy, domain):
         if domain not in ("all", "frequency"):
             raise ValueError("ml and tree use the frequency and gap feature family")
         return len(TREE_PARAMETERS if strategy == "tree" else LEARNER_PARAMETERS)
-    return grid_size(domain) if strategy in ("grid", "bayesian") else None
+    return grid_size(domain) if strategy in ("grid", "bayesian", "anneal", "differential") else None
 
 
 def grid_candidate(seed, index, domain, created_at):

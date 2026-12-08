@@ -10,13 +10,14 @@ from concurrent.futures.process import BrokenProcessPool
 from itertools import repeat
 from pathlib import Path
 
+from .adaptive_search import ADAPTIVE_STRATEGIES, cohort
 from .ensemble import Ensemble, validate_options
 from .evaluation import adjust, validate_train_window, walk_forward
 from .halving import ALLOCATIONS, evaluate_rung, full_evaluation, next_rung, save_rung
 from .mathematics import DOMAINS
 from .models import Hypothesis, Model
 from .bayesian import OBSERVATIONS
-from .search_spaces import STRATEGIES, bayesian_cohort, candidate, space_size
+from .search_spaces import STRATEGIES, bayesian_cohort, candidate, grid_candidate, space_size
 from .storage import canonical, digest, history, now, validate_history
 
 PROTOCOL = "walk-v5"
@@ -31,7 +32,7 @@ def eligible_history(db, draws):
     return [draw for draw in draws if draw[0] > last_reserved]
 
 
-def evaluate_candidate(spec, draws, seed):
+def evaluate_candidate(spec, draws, seed, retain_screen=False):
     started = time.monotonic()
     model = Model(spec)
     stop = len(draws)
@@ -39,6 +40,8 @@ def evaluate_candidate(spec, draws, seed):
     metrics = {"stage": "screened_out", "screen": screen}
     if screen["mean"] >= 0.5:
         metrics = full_evaluation(model, draws, seed)
+        if retain_screen:
+            metrics["screen"] = screen
     return metrics, time.monotonic() - started
 
 
@@ -89,6 +92,32 @@ def propose_bayesian(db, version, scope, seed, domain, boundary):
         "ORDER BY cursor DESC LIMIT ?", (version, scope, boundary, OBSERVATIONS),
     )]
     return bayesian_cohort(seed, boundary, domain, seen, observations, now())
+
+
+def propose_adaptive(db, version, scope, strategy, seed, domain, boundary):
+    existing = db.execute(
+        "SELECT payload FROM optimizer_cohorts WHERE version=? AND scope=? AND boundary=?",
+        (version, scope, boundary),
+    ).fetchone()
+    if existing:
+        plan = json.loads(existing[0])
+    else:
+        earlier = [json.loads(payload) for payload, in db.execute(
+            "SELECT payload FROM optimizer_cohorts WHERE version=? AND scope=? AND boundary<? "
+            "ORDER BY boundary", (version, scope, boundary),
+        )]
+        scores = [json.loads(payload)["screen"]["mean"] for payload, in db.execute(
+            "SELECT metrics FROM trials WHERE version=? AND scope=? AND cursor>=? AND cursor<? "
+            "ORDER BY cursor", (version, scope, boundary - GENERATION_SIZE, boundary),
+        )]
+        seen = {index for entry in earlier for index in entry["proposals"]}
+        previous = earlier[-1] if earlier else None
+        plan = cohort(strategy, seed, boundary, GENERATION_SIZE, domain, previous, scores, seen)
+        with db:
+            db.execute("INSERT INTO optimizer_cohorts VALUES (?,?,?,?)",
+                       (version, scope, boundary, canonical(plan)))
+    created_at = now()
+    return [grid_candidate(seed, index, domain, created_at) for index in plan["proposals"]]
 
 
 def stop_worker_when_parent_exits():
@@ -189,9 +218,12 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
                 batch = min(batch, theoretical - cursor)
             parents = (generation_parents(db, data_version, scope, boundary, beam=strategy == "beam")
                        if evolve or strategy == "beam" else ())
-            if strategy == "bayesian":
+            if strategy == "bayesian" or strategy in ADAPTIVE_STRATEGIES:
                 if proposal_boundary != boundary:
-                    proposals = propose_bayesian(db, data_version, scope, seed, domain, boundary)
+                    if strategy == "bayesian":
+                        proposals = propose_bayesian(db, data_version, scope, seed, domain, boundary)
+                    else:
+                        proposals = propose_adaptive(db, data_version, scope, strategy, seed, domain, boundary)
                     proposal_boundary = boundary
                 candidates = proposals[cursor - boundary:cursor - boundary + batch]
             else:
@@ -210,8 +242,11 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
                 results = (pool.map(evaluate_rung, pending.values(), repeat(draws), repeat(seed), repeat(0))
                            if pool else (evaluate_rung(spec, draws, seed, 0) for spec in pending.values()))
             else:
-                results = (pool.map(evaluate_candidate, pending.values(), repeat(draws), repeat(seed))
-                           if pool else (evaluate_candidate(spec, draws, seed) for spec in pending.values()))
+                retain_screen = strategy in ADAPTIVE_STRATEGIES
+                results = (pool.map(evaluate_candidate, pending.values(), repeat(draws),
+                                    repeat(seed), repeat(retain_screen))
+                           if pool else (evaluate_candidate(spec, draws, seed, retain_screen)
+                                         for spec in pending.values()))
             evaluated = dict(zip(pending, results, strict=True))
             with db:
                 for offset, spec in enumerate(candidates):

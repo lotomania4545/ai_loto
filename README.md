@@ -436,3 +436,11 @@ CLI の予測では **--ensemble-members**、GitHub Actions の予測では **EV
 **triple** はペア評価に加え、3数字の共起がペア頻度と単独頻度から期待される値をどの程度上回るかを評価します。**shape** はペア評価に加え、7列格子上の凸包面積と一直線に並ぶ3点の組数を使います。どちらも直近64回を使い、上位14数字の3,003集合を採点します。
 
 ホールドアウトでは、同じモデル・期間で triple、shape、pair を比較します。CLI の予測と Actions の **EVO_TICKET_POLICY** でも選択できます。
+
+### 焼きなまし法と離散差分進化
+
+    python -m src.evo_loto.cli research run --strategy anneal --domain lattice --budget 24
+    python -m src.evo_loto.cli research resume --strategy anneal --domain lattice --budget 24
+    python -m src.evo_loto.cli research run --strategy differential --domain lattice --allocation halving --budget 24
+
+**anneal** は各候補の近傍を探し、温度に応じて短期評価が下がる移動も受け入れます。**differential** は3候補の設定差から新しい候補を提案し、元の候補と比較します。両方式とも有限グリッド上で動き、同じ候補の再提案を避けます。8候補ごとの状態は SQLite に保存されます。手動 Actions では **search_strategy** で方式を選べます。負の対照でも同じ方式を再実行できます。

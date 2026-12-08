@@ -47,6 +47,9 @@ def connect(path):
             metrics TEXT, seconds REAL, month TEXT,
             PRIMARY KEY(version, scope, cursor));
         CREATE INDEX IF NOT EXISTS trials_model ON trials(version, model_id);
+        CREATE TABLE IF NOT EXISTS optimizer_cohorts (
+            version TEXT NOT NULL, scope TEXT NOT NULL, boundary INTEGER NOT NULL, payload TEXT NOT NULL,
+            PRIMARY KEY(version, scope, boundary));
         CREATE TABLE IF NOT EXISTS halving_rungs (
             version TEXT NOT NULL, scope TEXT NOT NULL, cursor INTEGER NOT NULL,
             rung INTEGER NOT NULL CHECK(rung IN (1,2)), metrics TEXT NOT NULL,
