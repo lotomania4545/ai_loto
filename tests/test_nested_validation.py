@@ -149,3 +149,22 @@ def test_preregistered_comparison_requires_future_draws_and_resolves_once(monkey
         assert result["end_round"] == 80
         assert result["evaluations"][0]["splits"][0]["outer"]["start_round"] == 65
         assert preregistered.resolve(db, plan["id"]) == result
+
+
+@pytest.mark.parametrize("domain", ["gap_survival", "haar_detail"])
+def test_new_temporal_features_respect_lag_and_run_through_search(domain):
+    from src.evo_loto.mathematics import features
+
+    draws = [(1, 2, 3, 4, 5, 6), (7, 8, 9, 10, 11, 12),
+             (1, 2, 3, 4, 5, 6), (1, 2, 3, 4, 5, 6)]
+    previous = features(domain, draws, 4, 1, 7, "row", 0)
+    assert len(previous) == 43
+    assert features(domain, [*draws, (38, 39, 40, 41, 42, 43)], 4, 2, 7, "row", 0) == previous
+    if domain == "haar_detail":
+        assert previous[0] > 0 > previous[6]
+    else:
+        assert previous[0] == pytest.approx((1 + 6 / 43) / 3)
+    with closing(connect(":memory:")) as db:
+        load_draws(db, date(2026, 1, 1))
+        result = run(db, domain=domain, strategy="grid", budget=2)
+        assert result["processed"] == 2

@@ -1,7 +1,7 @@
 """Candidate-wise temporal features on the 43-number universe."""
 from collections import Counter
 from itertools import combinations
-from math import ceil, cos, dist, gcd, log, pi, sin
+from math import ceil, cos, dist, gcd, log, pi, sin, sqrt
 from random import Random
 
 UNIVERSE = tuple(range(1, 44))
@@ -10,7 +10,7 @@ LAYOUTS = ("row", "column", "reverse", "snake", "zigzag", "spiral", "rotate", "m
            "diagonal", "prime", "modulo", "sequence", "bit", "permutation")
 DOMAINS = ("frequency", "recency", "gap", "trend", "number_theory", "sequence", "lattice",
            "geometry", "multidimensional", "graph", "signal", "nonlinear",
-           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle")
+           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle", "gap_survival", "haar_detail")
 
 
 def lattice(width, layout="row", seed=0):
@@ -61,6 +61,16 @@ def features(domain, history, window, lag, width, layout, seed):
         return [0.] * 43
     last = recent[-1]
     counts = Counter(n for draw in recent for n in draw)
+    if domain == "gap_survival":
+        return gap_survival_scores(recent)
+    if domain == "haar_detail":
+        half = len(recent) // 2
+        if half == 0:
+            return [0.] * len(UNIVERSE)
+        older = Counter(n for draw in recent[-2 * half:-half] for n in draw)
+        newer = Counter(n for draw in recent[-half:] for n in draw)
+        scale = sqrt(2 * half)
+        return [(newer[n] - older[n]) / scale for n in UNIVERSE]
     if domain == "frequency":
         return [counts[n] / len(recent) for n in UNIVERSE]
     if domain in ("recency", "gap", "trend", "signal"):
@@ -139,3 +149,20 @@ def triangle_scores(points, last):
     typical = (observed[9] + observed[10]) / 2
     return [sum(1 / (1 + abs(double_area(points[n], points[a], points[b]) - typical))
                 for a, b in combinations(last, 2) if n not in (a, b)) / 15 for n in UNIVERSE]
+
+
+
+def gap_survival_scores(recent):
+    positions: dict[int, list[int]] = {n: [] for n in UNIVERSE}
+    for index, draw in enumerate(recent):
+        for number in draw:
+            positions[number].append(index)
+    scores = []
+    for number in UNIVERSE:
+        observed = positions[number]
+        age = len(recent) - 1 - observed[-1] if observed else len(recent)
+        gaps = [right - left for left, right in zip(observed, observed[1:])]
+        at_risk = sum(gap > age for gap in gaps)
+        events = sum(gap == age + 1 for gap in gaps)
+        scores.append((events + 6 / 43) / (at_risk + 1))
+    return scores
