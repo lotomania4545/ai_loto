@@ -106,7 +106,9 @@ def test_explicit_end_round_excludes_later_outcomes_and_preserves_reserve():
         assert nested_validation(db, **options) == result
 
 
-def test_preregistered_comparison_requires_future_draws_and_resolves_once(monkeypatch, tmp_path):
+@pytest.mark.parametrize("registered_protocol", ["walk-v5", "walk-v6"])
+def test_preregistered_comparison_requires_future_draws_and_resolves_once(
+        monkeypatch, tmp_path, registered_protocol):
     import sqlite3
 
     from src.evo_loto import cli, preregistered
@@ -116,7 +118,9 @@ def test_preregistered_comparison_requires_future_draws_and_resolves_once(monkey
         load_draws(db, date(2026, 1, 1))
         with pytest.raises(ValueError, match="immediately"):
             preregistered.register(db, 64, "random", "coverage")
-        plan = preregistered.register(db, 65, "random", "coverage")
+        with monkeypatch.context() as registration:
+            registration.setattr(preregistered, "PROTOCOL", registered_protocol)
+            plan = preregistered.register(db, 65, "random", "coverage")
         with pytest.raises(ValueError, match="already covers"):
             preregistered.register(db, 65, "coverage", "grid")
         with pytest.raises(sqlite3.IntegrityError, match="immutable"):
@@ -130,14 +134,14 @@ def test_preregistered_comparison_requires_future_draws_and_resolves_once(monkey
         assert "未確定" in output.read_text()
         monkeypatch.setattr(cli, "ingest", lambda *_: {"rejected": 0})
         args = cli.parser().parse_args(["data", "update"])
-        monkeypatch.setattr(preregistered, "PROTOCOL", "changed-protocol")
-        db.commit()
+        catalog = preregistered.CATALOGS
+        monkeypatch.setattr(preregistered, "CATALOGS", {})
         blocked, = cli.dispatch(db, args)["comparisons"]
         assert blocked["status"] == "blocked"
         cli.report(db, output)
         assert "評価保留" in output.read_text()
         assert blocked["reason"] in output.read_text()
-        monkeypatch.setattr(preregistered, "PROTOCOL", plan["protocols"][1])
+        monkeypatch.setattr(preregistered, "CATALOGS", catalog)
         db.commit()
         result, = cli.dispatch(db, args)["comparisons"]
         assert cli.dispatch(db, args)["comparisons"] == []
@@ -145,6 +149,7 @@ def test_preregistered_comparison_requires_future_draws_and_resolves_once(monkey
         assert "第65〜80回、random / coverage。平均一致" in output.read_text()
         assert "評価保留" not in output.read_text()
         assert result["status"] == "resolved"
+        assert {item["research_protocol"] for item in result["evaluations"]} == {registered_protocol}
         assert result["first_round"] == 65
         assert result["end_round"] == 80
         assert result["evaluations"][0]["splits"][0]["outer"]["start_round"] == 65
@@ -168,3 +173,18 @@ def test_new_temporal_features_respect_lag_and_run_through_search(domain):
         load_draws(db, date(2026, 1, 1))
         result = run(db, domain=domain, strategy="grid", budget=2)
         assert result["processed"] == 2
+
+
+@pytest.mark.parametrize(("strategy", "expected"), [
+    ("coverage", "304708d1b3e9d831516db5288dd5dba1b27cea221043e057d998674d4bd57881"),
+    ("grid", "7b09a973a32e6d50b5558b2d47fd2557adb87445cd6429de8a00d2ae7cc8a391"),
+    ("random", "a1ebf2f1d02a24f55a1eaffc94be201bfb7fd19f505b7c79e805f211e247210d"),
+])
+def test_legacy_nested_candidates_match_previous_revision(strategy, expected):
+    from src.evo_loto.nested_validation import WALK_V5_DOMAINS
+    from src.evo_loto.search_spaces import candidate
+    from src.evo_loto.storage import digest
+
+    identifiers = [candidate(strategy, 0, i, "all", (), "", catalog=WALK_V5_DOMAINS).hypothesis_id
+                   for i in range(24)]
+    assert digest(identifiers) == expected

@@ -13,14 +13,23 @@ NESTED_PROTOCOL = "nested-walk-forward-v1"
 NESTED_STRATEGIES = ("coverage", "grid", "random")
 
 
+WALK_V5_DOMAINS = ("frequency", "recency", "gap", "trend", "number_theory", "sequence", "lattice",
+                   "geometry", "multidimensional", "graph", "signal", "nonlinear", "transition",
+                   "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle")
+CATALOGS = {"walk-v5": WALK_V5_DOMAINS, PROTOCOL: DOMAINS}
+
+
 def prepare_nested(db, *, seed=0, domain="all", strategy="grid", candidates=8, folds=4,
-                      inner_rounds=16, outer_rounds=8, train_window=None, end_round=None):
+                      inner_rounds=16, outer_rounds=8, train_window=None, end_round=None, research_protocol=PROTOCOL):
+    catalog = CATALOGS.get(research_protocol)
+    if catalog is None:
+        raise ValueError("unsupported nested research protocol")
     validate_train_window(train_window)
-    if (not 0 <= seed < 2**32 or domain not in (*DOMAINS, "all") or strategy not in NESTED_STRATEGIES
+    if (not 0 <= seed < 2**32 or domain not in (*catalog, "all") or strategy not in NESTED_STRATEGIES
             or not 2 <= candidates <= 24 or not 2 <= folds <= 8
             or not 8 <= inner_rounds <= 64 or not 4 <= outer_rounds <= 32):
         raise ValueError("invalid nested validation parameters")
-    theoretical = space_size(strategy, domain)
+    theoretical = space_size(strategy, domain, catalog)
     if theoretical is not None and candidates > theoretical:
         raise ValueError("candidate budget exceeds the search space")
     # Keep the final reserve out of both the outer and inner loops.
@@ -41,11 +50,11 @@ def prepare_nested(db, *, seed=0, domain="all", strategy="grid", candidates=8, f
                 "train_window": train_window}
     if end_round is not None:
         settings["end_round"] = end_round
-    identifier = digest([NESTED_PROTOCOL, PROTOCOL, data_version, settings])
+    identifier = digest([NESTED_PROTOCOL, research_protocol, data_version, settings])
     return draws, settings, identifier, data_version
 
 
-def evaluate_fold(draws, settings, fold):
+def evaluate_fold(draws, settings, fold, *, research_protocol=PROTOCOL):
     folds = settings["folds"]
     if type(fold) is not int or not 0 <= fold < folds:
         raise ValueError("invalid fold index")
@@ -54,7 +63,8 @@ def evaluate_fold(draws, settings, fold):
     inner_rounds = settings["inner_rounds"]
     train_window = settings["train_window"]
     boundary = len(draws) - folds * outer_rounds
-    specs = [candidate(settings["strategy"], seed, index, settings["domain"], (), "")
+    specs = [candidate(settings["strategy"], seed, index, settings["domain"], (), "",
+                       catalog=CATALOGS[research_protocol])
              for index in range(settings["candidates"])]
     start = boundary + fold * outer_rounds
     stop = start + outer_rounds
@@ -74,10 +84,10 @@ def evaluate_fold(draws, settings, fold):
             "outer": metrics}
 
 
-def save_nested(db, settings, identifier, data_version, splits):
+def save_nested(db, settings, identifier, data_version, splits, *, research_protocol=PROTOCOL):
     folds = settings["folds"]
     outer_rounds = settings["outer_rounds"]
-    result = {"id": identifier, "protocol": NESTED_PROTOCOL, "research_protocol": PROTOCOL,
+    result = {"id": identifier, "protocol": NESTED_PROTOCOL, "research_protocol": research_protocol,
               "data_version": data_version, "settings": settings, "splits": splits,
               "outer_draws": folds * outer_rounds,
               "mean": mean(split["outer"]["mean"] for split in splits),
@@ -90,10 +100,11 @@ def save_nested(db, settings, identifier, data_version, splits):
 
 
 
-def nested_validation(db, **options):
-    draws, settings, identifier, data_version = prepare_nested(db, **options)
+def nested_validation(db, *, research_protocol=PROTOCOL, **options):
+    draws, settings, identifier, data_version = prepare_nested(db, research_protocol=research_protocol, **options)
     cached = db.execute("SELECT payload FROM research_experiments WHERE id=?", (identifier,)).fetchone()
     if cached:
         return json.loads(cached[0])
-    splits = [evaluate_fold(draws, settings, fold) for fold in range(settings["folds"])]
-    return save_nested(db, settings, identifier, data_version, splits)
+    splits = [evaluate_fold(draws, settings, fold, research_protocol=research_protocol)
+              for fold in range(settings["folds"])]
+    return save_nested(db, settings, identifier, data_version, splits, research_protocol=research_protocol)

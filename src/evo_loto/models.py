@@ -182,15 +182,15 @@ def rank_tickets(scores, count, previous=None):
     return selected
 
 
-def generate(seed, index, domain="all", parents=(), created_at=""):
+def generate(seed, index, domain="all", parents=(), created_at="", *, catalog=DOMAINS):
     rng = Random(f"{seed}:{index}:{domain}")
-    selected = DOMAINS[index % len(DOMAINS)] if domain == "all" else domain
-    partner = rng.choice(DOMAINS)
+    selected = catalog[index % len(catalog)] if domain == "all" else domain
+    partner = rng.choice(catalog)
     left, right = (parents[index % len(parents)], parents[(index + 1) % len(parents)]) if parents else (
         None, None)
     gene = rng.choice(tuple(BINARY))
     base = left.formula_ast if left and node_count(left.formula_ast) <= 7 else "x"
-    formula = "x" if index < len(DOMAINS) and not parents else (
+    formula = "x" if index < len(catalog) and not parents else (
         gene, base, rng.choice(("y", "x", rng.randrange(-4, 5))))
     return Hypothesis(
         selected, right.mathematical_domain if right else partner,

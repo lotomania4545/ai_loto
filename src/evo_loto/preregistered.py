@@ -3,7 +3,7 @@ import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from .nested_validation import NESTED_PROTOCOL, NESTED_STRATEGIES, nested_validation
+from .nested_validation import CATALOGS, NESTED_PROTOCOL, NESTED_STRATEGIES, nested_validation
 from .research import PROTOCOL, eligible_history
 from .storage import canonical, digest, history, now, validate_history
 
@@ -50,7 +50,8 @@ def resolve(db, identifier):
     existing = db.execute("SELECT payload FROM research_experiments WHERE id=?", (result_id,)).fetchone()
     if existing:
         return json.loads(existing[0])
-    if plan["protocols"] != [NESTED_PROTOCOL, PROTOCOL]:
+    nested_protocol, research_protocol = plan["protocols"]
+    if nested_protocol != NESTED_PROTOCOL or research_protocol not in CATALOGS:
         raise ValueError("the registered evaluation protocols do not match this revision")
     draws = dict(db.execute("SELECT round, day FROM draws"))
     first, end = plan["first_round"], plan["end_round"]
@@ -59,7 +60,8 @@ def resolve(db, identifier):
     registration_day = datetime.fromisoformat(plan["registered_at"]).astimezone(JAPAN).date()
     if first not in draws or draws[first] <= registration_day.isoformat():
         raise ValueError("registration must predate the first draw's Japan calendar day")
-    evaluations = [nested_validation(db, strategy=strategy, end_round=end, **plan["settings"])
+    evaluations = [nested_validation(db, strategy=strategy, end_round=end,
+                                     research_protocol=research_protocol, **plan["settings"])
                    for strategy in plan["strategies"]]
     if evaluations[0]["data_version"] != evaluations[1]["data_version"]:
         raise ValueError("draw history changed during evaluation. Retry the comparison")

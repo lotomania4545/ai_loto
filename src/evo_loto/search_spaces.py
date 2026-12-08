@@ -22,27 +22,27 @@ SHAPES = tuple((width, layout) for width, layout in product(range(2, 23), LAYOUT
                if (width, layout) != (7, "row"))
 
 
-def domains_for(domain):
-    return DOMAINS if domain == "all" else (domain,)
+def domains_for(domain, catalog=DOMAINS):
+    return catalog if domain == "all" else (domain,)
 
 
-def grid_size(domain):
+def grid_size(domain, catalog=DOMAINS):
     return len(PARAMETERS) * sum(1 + (len(SHAPES) if name in SPATIAL else 0)
-                                 for name in domains_for(domain))
+                                 for name in domains_for(domain, catalog))
 
 
-def space_size(strategy, domain):
+def space_size(strategy, domain, catalog=DOMAINS):
     if strategy in ("ml", "tree"):
         if domain not in ("all", "frequency"):
             raise ValueError("ml and tree use the frequency and gap feature family")
         return len(TREE_PARAMETERS if strategy == "tree" else LEARNER_PARAMETERS)
-    return grid_size(domain) if strategy in ("grid", "bayesian", "anneal", "differential", "particle", "bandit", "mcts") else None
+    return grid_size(domain, catalog) if strategy in ("grid", "bayesian", "anneal", "differential", "particle", "bandit", "mcts") else None
 
 
-def grid_candidate(seed, index, domain, created_at):
-    domains = domains_for(domain)
+def grid_candidate(seed, index, domain, created_at, *, catalog=DOMAINS):
+    domains = domains_for(domain, catalog)
     base_size = len(PARAMETERS) * len(domains)
-    if not 0 <= index < grid_size(domain):
+    if not 0 <= index < grid_size(domain, catalog):
         raise ValueError("grid cursor outside its parameter space")
     if index < base_size:
         parameter, position = divmod(index, len(domains))
@@ -76,9 +76,9 @@ def beam_candidate(seed, index, domain, parents, created_at):
                    parent_hypothesis_ids=(parent.hypothesis_id,), created_at=created_at)
 
 
-def candidate(strategy, seed, index, domain, parents, created_at):
+def candidate(strategy, seed, index, domain, parents, created_at, *, catalog=DOMAINS):
     if strategy == "grid":
-        return grid_candidate(seed, index, domain, created_at)
+        return grid_candidate(seed, index, domain, created_at, catalog=catalog)
     if strategy in ("ml", "tree"):
         return ml_candidate(index, created_at, tree_only=strategy == "tree")
     if strategy in ("beam", "pareto"):
@@ -86,13 +86,13 @@ def candidate(strategy, seed, index, domain, parents, created_at):
     if strategy == "random":
         rng = Random(f"random:{seed}:{index}:{domain}")
         return Hypothesis(
-            rng.choice(domains_for(domain)), rng.choice(DOMAINS), rng.choice(LAYOUTS),
+            rng.choice(domains_for(domain, catalog)), rng.choice(catalog), rng.choice(LAYOUTS),
             rng.randrange(2, 23), rng.choice(WINDOWS), (rng.choice(LAGS), rng.choice(LAGS)),
             rng.choice((*FORMULAS, (rng.choice(tuple(BINARY)), "x", "y"))),
             rng.randrange(2**32), created_at=created_at,
         )
     if strategy == "coverage":
-        return generate(seed, index, domain, parents, created_at)
+        return generate(seed, index, domain, parents, created_at, catalog=catalog)
     raise ValueError("unknown research strategy")
 
 
