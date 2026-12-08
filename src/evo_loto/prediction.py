@@ -26,6 +26,12 @@ def predict(db, deadline, tickets=5, seed=0, dry_run=False, commit=None, ensembl
         draws = history(db)
         if not draws or validate_history(draws):
             raise ValueError("forecast requires continuous chronological draw data")
+        latest_import = db.execute(
+            "SELECT rejected, rounds FROM imports "
+            "LEFT JOIN import_feed_omissions ON imports.id=import_feed_omissions.import_id "
+            "ORDER BY imports.id DESC LIMIT 1").fetchone()
+        if latest_import and (latest_import[0] or latest_import[1]):
+            raise ValueError("forecast blocked by draw import anomalies; run a clean data update")
         target = draws[-1][0] + 1
         existing = db.execute("SELECT payload FROM forecasts WHERE round=?", (target,)).fetchone()
         if existing:

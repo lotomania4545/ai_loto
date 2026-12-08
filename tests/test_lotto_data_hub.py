@@ -147,3 +147,28 @@ def test_truncated_hub_update_holds_evaluation_until_feed_recovers(tmp_path, mon
     with closing(connect(database)) as db:
         cli.report(db, output)
     assert "配信元に見つからない" not in output.read_text()
+
+
+def test_forecast_blocks_after_truncated_feed_and_recovers(tmp_path):
+    from datetime import datetime, time
+    from zoneinfo import ZoneInfo
+
+    from src.evo_loto.prediction import predict
+
+    database = tmp_path / "state.sqlite3"
+    records = [record(), record(2, "2000-10-12")]
+    japan = ZoneInfo("Asia/Tokyo")
+    today = datetime.now(japan).date()
+    deadline = datetime.combine(today, time.max, japan).isoformat()
+    with closing(connect(database)) as db:
+        with patch("src.evo_loto.storage.read_source", return_value=json.dumps(records)) as load:
+            ingest(db, "lotto-data-hub")
+            forecast = predict(db, deadline, commit="test")
+            load.return_value = json.dumps(records[:1])
+            ingest(db, "lotto-data-hub")
+            with pytest.raises(ValueError, match="draw import anomalies"):
+                predict(db, deadline, commit="test")
+            load.return_value = json.dumps(records)
+            ingest(db, "lotto-data-hub")
+            assert predict(db, deadline, commit="test") == forecast
+        assert db.execute("SELECT COUNT(*) FROM forecasts").fetchone() == (1,)
