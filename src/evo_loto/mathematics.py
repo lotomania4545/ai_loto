@@ -1,5 +1,6 @@
 """Candidate-wise temporal features on the 43-number universe."""
 from collections import Counter
+from functools import lru_cache
 from itertools import combinations
 from math import ceil, cos, dist, gcd, log, pi, sin, sqrt
 from random import Random
@@ -10,7 +11,7 @@ LAYOUTS = ("row", "column", "reverse", "snake", "zigzag", "spiral", "rotate", "m
            "diagonal", "prime", "modulo", "sequence", "bit", "permutation")
 DOMAINS = ("frequency", "recency", "gap", "trend", "number_theory", "sequence", "lattice",
            "geometry", "multidimensional", "graph", "signal", "nonlinear",
-           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle", "gap_survival", "haar_detail", "pagerank", "markov_transition")
+           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle", "gap_survival", "haar_detail", "pagerank", "markov_transition", "dct_smooth")
 
 
 def lattice(width, layout="row", seed=0):
@@ -61,6 +62,12 @@ def features(domain, history, window, lag, width, layout, seed):
         return [0.] * 43
     last = recent[-1]
     counts = Counter(n for draw in recent for n in draw)
+    if domain == "dct_smooth":
+        scores = [0.] * len(UNIVERSE)
+        for draw, weight in zip(recent, dct_endpoint_weights(len(recent)), strict=True):
+            for number in draw:
+                scores[number - 1] += weight
+        return scores
     if domain == "markov_transition":
         return markov_transition_scores(recent)
     if domain == "pagerank":
@@ -217,3 +224,16 @@ def markov_transition_scores(recent):
                   for j in range(len(UNIVERSE))]
     return [sum(probability * weight for probability, weight in zip(first_step, column, strict=True))
             for column in zip(*matrix, strict=True)]
+
+
+
+@lru_cache(maxsize=128)
+def dct_endpoint_weights(length):
+    """Weights for the inverse DCT at the latest time using three low modes and DC."""
+    modes = range(1, min(4, length))
+    endpoint = [cos(pi * k * (length - 0.5) / length) for k in modes]
+    return tuple(
+        (1 + 2 * sum(coefficient * cos(pi * k * (index + 0.5) / length)
+                     for k, coefficient in zip(modes, endpoint, strict=True))) / length
+        for index in range(length)
+    )

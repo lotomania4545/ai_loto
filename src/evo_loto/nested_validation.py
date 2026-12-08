@@ -17,9 +17,11 @@ WALK_V5_DOMAINS = ("frequency", "recency", "gap", "trend", "number_theory", "seq
                    "geometry", "multidimensional", "graph", "signal", "nonlinear", "transition",
                    "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle")
 WALK_V6_DOMAINS = (*WALK_V5_DOMAINS, "gap_survival", "haar_detail")
+WALK_V7_DOMAINS = (*WALK_V6_DOMAINS, "pagerank")
 CATALOGS = {"walk-v5": WALK_V5_DOMAINS,
             "walk-v6": WALK_V6_DOMAINS,
-            "walk-v7": (*WALK_V6_DOMAINS, "pagerank"),
+            "walk-v7": WALK_V7_DOMAINS,
+            "walk-v8": (*WALK_V7_DOMAINS, "markov_transition"),
             PROTOCOL: DOMAINS}
 
 

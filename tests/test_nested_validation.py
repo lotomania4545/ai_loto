@@ -106,7 +106,7 @@ def test_explicit_end_round_excludes_later_outcomes_and_preserves_reserve():
         assert nested_validation(db, **options) == result
 
 
-@pytest.mark.parametrize("registered_protocol", ["walk-v5", "walk-v6", "walk-v7", "walk-v8"])
+@pytest.mark.parametrize("registered_protocol", ["walk-v5", "walk-v6", "walk-v7", "walk-v8", "walk-v9"])
 def test_preregistered_comparison_requires_future_draws_and_resolves_once(
         monkeypatch, tmp_path, registered_protocol):
     import sqlite3
@@ -156,7 +156,7 @@ def test_preregistered_comparison_requires_future_draws_and_resolves_once(
         assert preregistered.resolve(db, plan["id"]) == result
 
 
-@pytest.mark.parametrize("domain", ["gap_survival", "haar_detail", "pagerank", "markov_transition"])
+@pytest.mark.parametrize("domain", ["gap_survival", "haar_detail", "pagerank", "markov_transition", "dct_smooth"])
 def test_new_temporal_features_respect_lag_and_run_through_search(domain):
     from src.evo_loto.mathematics import features
 
@@ -173,10 +173,13 @@ def test_new_temporal_features_respect_lag_and_run_through_search(domain):
         assert sum(previous) == pytest.approx(1)
         assert previous[:6] == pytest.approx([1/6] * 6)
         assert previous[6:] == [0.] * 37
-    else:
+    elif domain == "markov_transition":
         assert sum(previous) == pytest.approx(1)
         assert previous[0] > previous[-1] > 0
         assert features(domain, draws[:1], 4, 1, 7, "row", 0) == pytest.approx([1/43] * 43)
+    else:
+        assert previous[:6] == pytest.approx([1.] * 6)
+        assert previous[6:] == pytest.approx([0.] * 37, abs=1e-12)
     with closing(connect(":memory:")) as db:
         load_draws(db, date(2026, 1, 1))
         result = run(db, domain=domain, strategy="grid", budget=2)
