@@ -44,3 +44,14 @@ jobs:
           path: ${{ runner.temp }}/evo-loto-backup.sqlite3
           if-no-files-found: error
           retention-days: 21
+  notify-failure:
+    needs: [operate, backup]
+    if: ${{ failure() && contains(needs.*.result, 'failure') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/line-failure.yml
+    with:
+      operation: maintenance
+    secrets:
+      LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+      LINE_RECIPIENT_ID: ${{ secrets.LINE_RECIPIENT_ID }}

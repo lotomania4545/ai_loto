@@ -38,3 +38,14 @@ jobs:
     secrets:
       LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
       LINE_RECIPIENT_ID: ${{ secrets.LINE_RECIPIENT_ID }}
+  notify-failure:
+    needs: [fetch, persist]
+    if: ${{ failure() && contains(needs.*.result, 'failure') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/line-failure.yml
+    with:
+      operation: data
+    secrets:
+      LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+      LINE_RECIPIENT_ID: ${{ secrets.LINE_RECIPIENT_ID }}

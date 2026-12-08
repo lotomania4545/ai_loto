@@ -1,0 +1,32 @@
+name: EVO-Loto workflow failure notification
+on:
+  workflow_call:
+    inputs:
+      operation:
+        type: string
+        required: true
+    secrets:
+      LINE_CHANNEL_ACCESS_TOKEN:
+        required: false
+      LINE_RECIPIENT_ID:
+        required: false
+permissions:
+  contents: read
+jobs:
+  notify:
+    if: github.ref_name == github.event.repository.default_branch && vars.ENABLE_LINE_NOTIFICATION == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Send workflow link to LINE
+        env:
+          OPERATION: ${{ inputs.operation }}
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_RECIPIENT_ID: ${{ secrets.LINE_RECIPIENT_ID }}
+        run: python -m src.evo_loto.line_delivery --workflow-failure "$OPERATION"

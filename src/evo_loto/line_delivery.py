@@ -1,6 +1,7 @@
 """Send persisted forecasts and draw results through LINE Messaging API."""
 import argparse
 import json
+import os
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -77,6 +78,17 @@ def deliver_research(path, identity, failed=False):
     return send(message, f"evo-loto-research:{identity}")
 
 
+def deliver_workflow_failure(operation):
+    labels = {"data": "抽選データ更新", "prediction": "予測", "maintenance": "メンテナンス"}
+    repository = os.environ["GITHUB_REPOSITORY"]
+    run_id = os.environ["GITHUB_RUN_ID"]
+    attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+    server = os.environ["GITHUB_SERVER_URL"]
+    link = f"{server}/{repository}/actions/runs/{run_id}/attempts/{attempt}"
+    message = f"EVO-Loto {labels[operation]}のワークフローが失敗しました\n{link}"
+    return send(message, f"evo-loto-failure:{operation}:{repository}:{run_id}:{attempt}")
+
+
 def send(message, identity):
     retry_key = str(uuid5(NAMESPACE_URL, identity))
     try:
@@ -89,14 +101,19 @@ def send(message, identity):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("forecast", type=Path)
+    parser.add_argument("forecast", type=Path, nargs="?")
     parser.add_argument("--champion", action="store_true")
     parser.add_argument("--result", action="store_true", help="Read the latest settled result from SQLite")
     parser.add_argument("--research", metavar="RUN_ATTEMPT")
     parser.add_argument("--failed", action="store_true")
+    parser.add_argument("--workflow-failure", choices=("data", "prediction", "maintenance"))
     args = parser.parse_args()
+    if args.workflow_failure is None and args.forecast is None:
+        parser.error("a forecast path is required")
     try:
-        if args.research:
+        if args.workflow_failure:
+            sent = deliver_workflow_failure(args.workflow_failure)
+        elif args.research:
             sent = deliver_research(args.forecast, args.research, args.failed)
         elif args.champion:
             sent = deliver_champion(args.forecast)

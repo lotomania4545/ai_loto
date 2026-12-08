@@ -193,3 +193,17 @@ def test_champion_line_notification_uses_recent_promoted_decision(monkeypatch, t
     assert "無作為対照との差 +2.000個／口" in message
     assert identity.startswith("evo-loto-champion:2:")
     assert line_delivery.deliver_champion(database) == (message, identity)
+
+
+def test_line_workflow_failure_links_to_the_failed_attempt(monkeypatch):
+    from src.evo_loto import line_delivery
+
+    monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "example/evo-loto")
+    monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    monkeypatch.setattr(line_delivery, "send", lambda message, identity: (message, identity))
+    message, identity = line_delivery.deliver_workflow_failure("maintenance")
+    assert "メンテナンスのワークフローが失敗" in message
+    assert "https://github.com/example/evo-loto/actions/runs/123/attempts/2" in message
+    assert identity == "evo-loto-failure:maintenance:example/evo-loto:123:2"
