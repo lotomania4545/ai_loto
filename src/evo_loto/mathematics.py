@@ -11,7 +11,7 @@ LAYOUTS = ("row", "column", "reverse", "snake", "zigzag", "spiral", "rotate", "m
            "diagonal", "prime", "modulo", "sequence", "bit", "permutation")
 DOMAINS = ("frequency", "recency", "gap", "trend", "number_theory", "sequence", "lattice",
            "geometry", "multidimensional", "graph", "signal", "nonlinear",
-           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle", "gap_survival", "haar_detail", "pagerank", "markov_transition", "dct_smooth")
+           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle", "gap_survival", "haar_detail", "pagerank", "markov_transition", "dct_smooth", "change_point")
 
 
 def lattice(width, layout="row", seed=0):
@@ -62,6 +62,8 @@ def features(domain, history, window, lag, width, layout, seed):
         return [0.] * 43
     last = recent[-1]
     counts = Counter(n for draw in recent for n in draw)
+    if domain == "change_point":
+        return change_point_scores(recent, counts)
     if domain == "dct_smooth":
         scores = [0.] * len(UNIVERSE)
         for draw, weight in zip(recent, dct_endpoint_weights(len(recent)), strict=True):
@@ -237,3 +239,24 @@ def dct_endpoint_weights(length):
                      for k, coefficient in zip(modes, endpoint, strict=True))) / length
         for index in range(length)
     )
+
+
+
+def change_point_scores(recent, totals):
+    """Signed CUSUM at each number's strongest admissible split."""
+    length = len(recent)
+    prefix: Counter[int] = Counter()
+    scores = [0.] * len(UNIVERSE)
+    for left, draw in enumerate(recent, 1):
+        prefix.update(draw)
+        right = length - left
+        if min(left, right) < 4:
+            continue
+        scale = sqrt(left * right / length)
+        for index, number in enumerate(UNIVERSE):
+            before = prefix[number] / left
+            after = (totals[number] - prefix[number]) / right
+            score = scale * (after - before)
+            if abs(score) > abs(scores[index]):
+                scores[index] = score
+    return scores

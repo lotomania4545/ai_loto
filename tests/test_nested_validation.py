@@ -106,7 +106,7 @@ def test_explicit_end_round_excludes_later_outcomes_and_preserves_reserve():
         assert nested_validation(db, **options) == result
 
 
-@pytest.mark.parametrize("registered_protocol", ["walk-v5", "walk-v6", "walk-v7", "walk-v8", "walk-v9"])
+@pytest.mark.parametrize("registered_protocol", ["walk-v5", "walk-v6", "walk-v7", "walk-v8", "walk-v9", "walk-v10"])
 def test_preregistered_comparison_requires_future_draws_and_resolves_once(
         monkeypatch, tmp_path, registered_protocol):
     import sqlite3
@@ -199,3 +199,18 @@ def test_legacy_nested_candidates_match_previous_revision(strategy, expected):
     identifiers = [candidate(strategy, 0, i, "all", (), "", catalog=WALK_V5_DOMAINS).hypothesis_id
                    for i in range(24)]
     assert digest(identifiers) == expected
+
+
+
+def test_change_point_scores_are_signed_and_past_only():
+    from src.evo_loto.mathematics import features
+
+    older = (1, 2, 3, 4, 5, 6)
+    newer = (7, 8, 9, 10, 11, 12)
+    draws = [older] * 4 + [newer] * 4
+    scores = features("change_point", draws, 8, 1, 7, "row", 0)
+    assert scores[:6] == pytest.approx([-2**0.5] * 6)
+    assert scores[6:12] == pytest.approx([2**0.5] * 6)
+    assert scores[12:] == [0.] * 31
+    assert features("change_point", [*draws, older], 8, 2, 7, "row", 0) == scores
+    assert features("change_point", draws[:7], 8, 1, 7, "row", 0) == [0.] * 43
