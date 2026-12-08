@@ -128,16 +128,16 @@ def test_preregistered_comparison_requires_future_draws_and_resolves_once(monkey
         output = tmp_path / "weekly.md"
         cli.report(db, output)
         assert "未確定" in output.read_text()
-        monkeypatch.setattr(cli, "ingest", lambda *_: {})
+        monkeypatch.setattr(cli, "ingest", lambda *_: {"rejected": 0})
         args = cli.parser().parse_args(["data", "update"])
-        db.execute("UPDATE draws SET day='2026-01-01' WHERE round=65")
+        monkeypatch.setattr(preregistered, "PROTOCOL", "changed-protocol")
         db.commit()
         blocked, = cli.dispatch(db, args)["comparisons"]
         assert blocked["status"] == "blocked"
         cli.report(db, output)
         assert "評価保留" in output.read_text()
         assert blocked["reason"] in output.read_text()
-        db.execute("UPDATE draws SET day='2026-01-02' WHERE round=65")
+        monkeypatch.setattr(preregistered, "PROTOCOL", plan["protocols"][1])
         db.commit()
         result, = cli.dispatch(db, args)["comparisons"]
         assert cli.dispatch(db, args)["comparisons"] == []

@@ -139,8 +139,20 @@ def report(db, output):
             f"- 生成 {summary['generated']}件", f"- ユニーク {summary['unique']}件",
             f"- 実評価 {summary['evaluated']}件", f"- ウォークフォワード {summary['walk_forward']}件",
             f"- 研究計算時間 {summary['worker_seconds']:.2f}秒",
-            "- 理論候補数は未算定", "",
-            "## 数学分野別の評価件数", ""]
+            "- 理論候補数は未算定"]
+    latest_import = db.execute(
+        "SELECT inserted, rejected FROM imports ORDER BY id DESC LIMIT 1").fetchone()
+    gaps = validate_history(history(db))
+    if latest_import or gaps:
+        quality = ["", "## 抽選データ品質", ""]
+        if latest_import:
+            inserted, rejected = latest_import
+            quality.append(f"- 最新の取り込み。追加 {inserted}件、拒否 {rejected}件。")
+        quality.append(f"- 回番号または日付の連続性異常 {len(gaps)}件。")
+        if gaps:
+            quality.extend(f"- 第{previous}回 → 第{following}回。" for previous, following in gaps[:10])
+        rows.extend(quality)
+    rows.extend(["", "## 数学分野別の評価件数", ""])
     rows.extend(f"- {domain} {count}件" for domain, count in summary["domains"].items())
     rows.extend(["", "## 探索方式別の候補件数", ""])
     for strategy, counts in summary["strategies"].items():
@@ -258,8 +270,11 @@ def dispatch(db, args):
             return {"initialized": True}
         case ("data", "update"):
             result = ingest(db, args.source, args.verify)
-            result["settled"] = settle(db)
-            if not (result.get("rejected") or result.get("discontinuities")):
+            result["discontinuities"] = validate_history(history(db))
+            result["settled"] = 0
+            result["comparisons"] = []
+            if not (result["rejected"] or result["discontinuities"]):
+                result["settled"] = settle(db)
                 result["comparisons"] = resolve_ready(db)
             return result
         case ("data", "validate"):

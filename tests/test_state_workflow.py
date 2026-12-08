@@ -18,9 +18,10 @@ def test_state_script_registers_and_resolves_comparison(tmp_path):
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("GIT_", "EVO_")) and key != "DRY_RUN"}
 
-    def command(*args, **overrides):
-        return subprocess.run(args, cwd=runner, env={**env, **overrides}, check=True,
-                              capture_output=True).stdout
+    def command(*args, expected=0, **overrides):
+        result = subprocess.run(args, cwd=runner, env={**env, **overrides}, capture_output=True)
+        assert result.returncode == expected, (result.stdout, result.stderr)
+        return result.stdout
 
     command("git", "init", "--bare", str(remote))
     command("git", "init")
@@ -36,26 +37,32 @@ def test_state_script_registers_and_resolves_comparison(tmp_path):
 
     start = datetime.now(ZoneInfo("Asia/Tokyo")).date() - timedelta(days=62)
 
-    def draw_history(count):
+    def draw_history(count, skip=None):
         source = tmp_path / "draws.csv"
         rng = Random(43)
         with source.open("w", newline="") as stream:
             writer = csv.writer(stream)
             writer.writerow(["round", "date", *(f"n{i}" for i in range(1, 7)), "bonus"])
             for offset in range(count):
-                writer.writerow([offset + 1, start + timedelta(days=offset),
-                                 *rng.sample(range(1, 44), 7)])
+                numbers = rng.sample(range(1, 44), 7)
+                if offset + 1 != skip:
+                    writer.writerow([offset + 1, start + timedelta(days=offset), *numbers])
         return str(source)
 
     state("data", EVO_DATA_SOURCE=draw_history(64))
     state("register-comparison", EVO_FIRST_ROUND="65", EVO_COMPARISON_STRATEGY="random",
           EVO_COMPARATOR="coverage")
     assert "未確定。評価開始可能回は第96回" in report()
+    incomplete = draw_history(96, skip=70)
+    state("data", EVO_DATA_SOURCE=incomplete, expected=1)
+    assert "第69回 → 第71回" in report()
+    assert "未確定" in report()
     source = draw_history(96)
     state("data", EVO_DATA_SOURCE=source, DRY_RUN="true")
     assert "未確定。評価開始可能回は第96回" in report()
     state("data", EVO_DATA_SOURCE=source)
     assert "第65〜80回、random / coverage。平均一致" in report()
+    assert "連続性異常 0件" in report()
     state("data", EVO_DATA_SOURCE=source)
 
     database = tmp_path / "saved.sqlite3"
