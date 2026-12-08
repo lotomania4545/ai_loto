@@ -49,4 +49,4 @@ GitHub Actionsでの予測は、確定前に保存済み履歴を配信元と読
 
 ### グリッド探索の分散実行
 
-既定ブランチで `ENABLE_EVO_ARTIFACTS=true` と `ENABLE_EVO_STATE_WRITES=true` を設定すると、「EVO-Loto distributed grid research」を手動起動できる。分野全体・シード0の固定グリッドを、既存カーソルから最大16候補進める。2ワーカーは同じ状態コミットを読み、集約ジョブだけが状態を書き込む。対象データやカーソルが変わった場合は最新状態から再実行する。
+既定ブランチで `ENABLE_EVO_ARTIFACTS=true` と `ENABLE_EVO_STATE_WRITES=true` を設定すると、「EVO-Loto distributed grid research」を手動起動できる。研究分野、シード、候補数（1〜16）を指定し、同条件の既存カーソルから固定グリッドを進める。省略時は全分野・シード0・16候補。2ワーカーは同じ状態コミットを読み、集約ジョブだけが状態を書き込む。対象データやカーソルが変わった場合は最新状態から再実行する。

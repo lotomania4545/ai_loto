@@ -1,5 +1,23 @@
 name: EVO-Loto distributed grid research
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      domain:
+        description: Research domain (all or a domain supported by research run)
+        type: string
+        default: all
+      seed:
+        description: Random seed (0 to 4294967295)
+        type: number
+        default: 0
+      budget:
+        description: Candidate limit for both workers combined (1 to 16)
+        type: number
+        default: 16
+env:
+  EVO_GRID_DOMAIN: ${{ inputs.domain }}
+  EVO_GRID_SEED: ${{ inputs.seed }}
+  EVO_GRID_BUDGET: ${{ inputs.budget }}
 permissions:
   contents: read
 concurrency:
