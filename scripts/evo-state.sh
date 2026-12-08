@@ -75,6 +75,8 @@ case "$EVO_ACTION" in
     exit 0
     ;;
   predict)
+    "${cli[@]}" data audit --require-latest \
+      --reference "${EVO_DATA_SOURCE:-${EVO_CSV_SOURCE:-lotto-data-hub}}"
     if [[ -z ${EVO_PREDICTION_DEADLINE:-} ]]; then
       EVO_PREDICTION_DEADLINE="$(TZ=Asia/Tokyo date +%F)T${EVO_CUTOFF:?configure EVO_CUTOFF}+09:00"
       export EVO_PREDICTION_DEADLINE

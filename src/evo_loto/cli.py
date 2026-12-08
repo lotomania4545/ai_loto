@@ -62,6 +62,8 @@ def parser():
     data["update"].add_argument("--verify", default=os.getenv("EVO_VERIFY_SOURCE"))
     data["audit"].add_argument("--reference", default="lotto-data-hub",
                                help="Verification source (default: lotto-data-hub), or a local or HTTPS CSV")
+    data["audit"].add_argument("--require-latest", action="store_true",
+                               help="Require the reference to contain the latest stored draw")
     methods = add("research", ("plan", "run", "resume", "status", "benchmark"))
     methods["benchmark"].add_argument("--seed", type=int, default=0)
     methods["plan"].add_argument("--domain", choices=("all", *DOMAINS), default="all")
@@ -366,7 +368,7 @@ def main():
         if args.group == "data" and args.action == "audit":
             uri = Path(args.db).resolve().as_uri() + "?mode=ro"
             with closing(sqlite3.connect(uri, uri=True)) as db:
-                result = audit_draws(db, args.reference)
+                result = audit_draws(db, args.reference, require_latest=args.require_latest)
         elif args.group == "export":
             result = export_evaluations(Path(args.db), args.output,
                                         data_version=args.data_version, max_rows=args.max_rows)

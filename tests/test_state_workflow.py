@@ -3,7 +3,7 @@ import os
 import sqlite3
 import subprocess
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from random import Random
 from shutil import copytree
@@ -35,7 +35,9 @@ def test_state_script_registers_and_resolves_comparison(tmp_path):
         return command("git", "--git-dir", str(remote), "show",
                        "evo-state:REPORT.md").decode("utf-8")
 
-    start = datetime.now(ZoneInfo("Asia/Tokyo")).date() - timedelta(days=62)
+    japan = ZoneInfo("Asia/Tokyo")
+    today = datetime.now(japan).date()
+    start = today - timedelta(days=64)
 
     def draw_history(count, skip=None):
         source = tmp_path / "draws.csv"
@@ -46,10 +48,22 @@ def test_state_script_registers_and_resolves_comparison(tmp_path):
             for offset in range(count):
                 numbers = rng.sample(range(1, 44), 7)
                 if offset + 1 != skip:
-                    writer.writerow([offset + 1, start + timedelta(days=offset), *numbers])
+                    writer.writerow([offset + 1, start + timedelta(days=offset + (offset >= 64)), *numbers])
         return str(source)
 
     state("data", EVO_DATA_SOURCE=draw_history(64))
+    revision = command("git", "--git-dir", str(remote), "rev-parse", "evo-state")
+    forecast_file = tmp_path / "forecast.json"
+    blocked = state("predict", EVO_DATA_SOURCE=draw_history(65),
+                    EVO_LINE_PAYLOAD=str(forecast_file), expected=1)
+    assert b'"missing_from_database": [65]' in blocked
+    assert not forecast_file.exists()
+    deadline = datetime.combine(today, time.max, japan).isoformat()
+    predicted = state("predict", EVO_DATA_SOURCE=draw_history(64), DRY_RUN="true",
+                      EVO_PREDICTION_DEADLINE=deadline)
+    assert b'"round": 65' in predicted
+    assert command("git", "--git-dir", str(remote), "rev-parse", "evo-state") == revision
+
     state("register-comparison", EVO_FIRST_ROUND="65", EVO_COMPARISON_STRATEGY="random",
           EVO_COMPARATOR="coverage")
     assert "未確定。評価開始可能回は第96回" in report()

@@ -194,7 +194,7 @@ def source_rows(location):
     return list(reader)
 
 
-def audit_draws(db, source):
+def audit_draws(db, source, *, require_latest=False):
     stored = {number: (day, tuple(sorted(numbers)), bonus)
               for number, day, numbers, bonus, _ in history(db)}
     reference: dict[int, tuple] = {}
@@ -213,6 +213,10 @@ def audit_draws(db, source):
                         if reference[number] != stored[number])
     full_history = source in ("lotto-data-hub", LOTTO_DATA_HUB)
     missing_from_reference = sorted(stored.keys() - reference.keys()) if full_history else []
+    latest_stored = max(stored, default=None)
+    if (require_latest and not full_history and latest_stored is not None
+            and latest_stored not in reference):
+        missing_from_reference.append(latest_stored)
     return {"reference_draws": len(reference), "matched": len(reference) - len(missing) - len(mismatches),
             "first_round": min(reference), "last_round": max(reference),
             "missing_from_database": missing, "mismatches": mismatches,
