@@ -1,0 +1,64 @@
+name: EVO-Loto manual control
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [research, predict, report, doctor]
+        default: research
+      research_domain:
+        type: string
+        default: all
+      search_strategy:
+        type: choice
+        options: [coverage, grid, random, beam, bayesian, ml, tree, anneal, differential, particle, bandit, mcts, pareto, coverage-halving, grid-halving, random-halving, beam-halving, bayesian-halving, ml-halving, tree-halving, anneal-halving, differential-halving, particle-halving, bandit-halving, mcts-halving, pareto-halving]
+        default: coverage
+      search_budget:
+        type: number
+        default: 24
+      max_runtime_minutes:
+        type: number
+        default: 5
+      parallel_workers:
+        type: number
+        default: 1
+      resume:
+        type: boolean
+        default: true
+      dry_run:
+        type: boolean
+        default: true
+      random_seed:
+        type: number
+        default: 0
+      deadline:
+        type: string
+        description: Explicit ISO 8601 prediction deadline with timezone
+permissions:
+  contents: write
+jobs:
+  operate:
+    uses: ./.github/workflows/evo-state.yml
+    with:
+      action: ${{ inputs.action == 'research' && inputs.resume && 'resume' || inputs.action }}
+      research_domain: ${{ inputs.research_domain }}
+      search_strategy: >-
+        ${{ startsWith(inputs.search_strategy, 'grid') && 'grid' ||
+            startsWith(inputs.search_strategy, 'random') && 'random' ||
+            startsWith(inputs.search_strategy, 'beam') && 'beam' ||
+            startsWith(inputs.search_strategy, 'bayesian') && 'bayesian' ||
+            startsWith(inputs.search_strategy, 'ml') && 'ml' ||
+            startsWith(inputs.search_strategy, 'tree') && 'tree' ||
+            startsWith(inputs.search_strategy, 'anneal') && 'anneal' ||
+            startsWith(inputs.search_strategy, 'differential') && 'differential' ||
+            startsWith(inputs.search_strategy, 'particle') && 'particle' ||
+            startsWith(inputs.search_strategy, 'bandit') && 'bandit' ||
+            startsWith(inputs.search_strategy, 'mcts') && 'mcts' ||
+            startsWith(inputs.search_strategy, 'pareto') && 'pareto' || 'coverage' }}
+      evaluation_allocation: ${{ endsWith(inputs.search_strategy, '-halving') && 'halving' || 'fixed' }}
+      search_budget: ${{ inputs.search_budget }}
+      max_runtime_minutes: ${{ inputs.max_runtime_minutes }}
+      parallel_workers: ${{ inputs.parallel_workers }}
+      dry_run: ${{ inputs.dry_run }}
+      random_seed: ${{ inputs.random_seed }}
+      deadline: ${{ inputs.deadline }}

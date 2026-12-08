@@ -1,0 +1,13 @@
+name: EVO-Loto weekly-report
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 4 * * 0'
+permissions:
+  contents: write
+jobs:
+  operate:
+    if: github.event_name == 'workflow_dispatch' || (vars.ENABLE_EVO_SCHEDULES == 'true')
+    uses: ./.github/workflows/evo-state.yml
+    with:
+      action: report

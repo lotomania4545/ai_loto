@@ -1,0 +1,128 @@
+name: EVO-Loto state operation
+on:
+  workflow_call:
+    secrets:
+      LINE_CHANNEL_ACCESS_TOKEN:
+        required: false
+      LINE_RECIPIENT_ID:
+        required: false
+    inputs:
+      line_notification:
+        type: boolean
+        default: false
+      action:
+        type: string
+        required: true
+      research_domain:
+        type: string
+        default: all
+      search_strategy:
+        type: string
+        default: coverage
+      evaluation_allocation:
+        type: string
+        default: fixed
+      search_budget:
+        type: number
+        default: 24
+      max_runtime_minutes:
+        type: number
+        default: 5
+      parallel_workers:
+        type: number
+        default: 1
+      dry_run:
+        type: boolean
+        default: false
+      random_seed:
+        type: number
+        default: 0
+      deadline:
+        type: string
+        default: ''
+      first_round:
+        type: string
+        default: ''
+      comparison_strategy:
+        type: string
+        default: random
+      comparator:
+        type: string
+        default: coverage
+permissions:
+  contents: write
+concurrency:
+  group: evo-loto-state
+  cancel-in-progress: false
+jobs:
+  operate:
+    if: github.ref_name == github.event.repository.default_branch && vars.ENABLE_EVO_STATE_WRITES == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Run and persist state
+        id: state
+        env:
+          EVO_FIRST_ROUND: ${{ inputs.first_round }}
+          EVO_COMPARISON_STRATEGY: ${{ inputs.comparison_strategy }}
+          EVO_COMPARATOR: ${{ inputs.comparator }}
+          EVO_LINE_RESEARCH: ${{ inputs.action == 'research' && inputs.line_notification && vars.ENABLE_LINE_NOTIFICATION == 'true' && format('{0}/evo-line-research.jsonl', runner.temp) || '' }}
+          EVO_LINE_RESULT_DB: ${{ inputs.action == 'data' && inputs.line_notification && vars.ENABLE_LINE_NOTIFICATION == 'true' && format('{0}/evo-line-result.sqlite3', runner.temp) || '' }}
+          EVO_LINE_PAYLOAD: ${{ inputs.action == 'predict' && inputs.line_notification && vars.ENABLE_LINE_NOTIFICATION == 'true' && format('{0}/evo-line-forecast.json', runner.temp) || '' }}
+          EVO_ACTION: ${{ inputs.action }}
+          EVO_ALLOCATION: ${{ inputs.evaluation_allocation }}
+          EVO_STRATEGY: ${{ inputs.search_strategy }}
+          EVO_DOMAIN: ${{ inputs.research_domain }}
+          EVO_BUDGET: ${{ inputs.search_budget }}
+          EVO_MINUTES: ${{ inputs.max_runtime_minutes }}
+          EVO_WORKERS: ${{ inputs.parallel_workers }}
+          EVO_SEED: ${{ inputs.random_seed }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          EVO_PREDICTION_DEADLINE: ${{ inputs.deadline }}
+          EVO_TICKET_POLICY: ${{ vars.EVO_TICKET_POLICY }}
+          EVO_ENSEMBLE_MODE: ${{ vars.EVO_ENSEMBLE_MODE }}
+          EVO_ENSEMBLE_MEMBERS: ${{ vars.EVO_ENSEMBLE_MEMBERS }}
+          EVO_CUTOFF: ${{ vars.EVO_CUTOFF }}
+          EVO_DATA_SOURCE: ${{ vars.EVO_DATA_SOURCE }}
+          EVO_CSV_SOURCE: ${{ vars.EVO_CSV_SOURCE }}
+          EVO_VERIFY_SOURCE: ${{ vars.EVO_VERIFY_SOURCE }}
+        run: bash scripts/evo-state.sh
+      - name: Send saved forecast to LINE
+        if: inputs.action == 'predict' && inputs.line_notification && !inputs.dry_run && vars.ENABLE_LINE_NOTIFICATION == 'true'
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_RECIPIENT_ID: ${{ secrets.LINE_RECIPIENT_ID }}
+        run: python -m src.evo_loto.line_delivery "$RUNNER_TEMP/evo-line-forecast.json"
+      - name: Send saved draw result to LINE
+        if: inputs.action == 'data' && inputs.line_notification && !inputs.dry_run && vars.ENABLE_LINE_NOTIFICATION == 'true'
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_RECIPIENT_ID: ${{ secrets.LINE_RECIPIENT_ID }}
+        run: python -m src.evo_loto.line_delivery --result "$RUNNER_TEMP/evo-line-result.sqlite3"
+      - name: Send Champion promotion to LINE
+        if: >-
+          ${{ !cancelled() && steps.state.outcome == 'success' &&
+              inputs.action == 'data' && inputs.line_notification && !inputs.dry_run &&
+              vars.ENABLE_LINE_NOTIFICATION == 'true' }}
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_RECIPIENT_ID: ${{ secrets.LINE_RECIPIENT_ID }}
+        run: python -m src.evo_loto.line_delivery --champion "$RUNNER_TEMP/evo-line-result.sqlite3"
+      - name: Send research status to LINE
+        if: >-
+          ${{ !cancelled() && (steps.state.outcome == 'success' || steps.state.outcome == 'failure') &&
+              inputs.action == 'research' && inputs.line_notification && !inputs.dry_run &&
+              vars.ENABLE_LINE_NOTIFICATION == 'true' }}
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_RECIPIENT_ID: ${{ secrets.LINE_RECIPIENT_ID }}
+          STATE_OUTCOME: ${{ steps.state.outcome }}
+        run: |
+          options=()
+          if [[ "$STATE_OUTCOME" == failure ]]; then options+=(--failed); fi
+          python -m src.evo_loto.line_delivery "$RUNNER_TEMP/evo-line-research.jsonl" \
+            --research "$GITHUB_REPOSITORY:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" "${options[@]}"

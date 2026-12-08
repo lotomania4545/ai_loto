@@ -1,0 +1,26 @@
+name: EVO-Loto register comparison
+on:
+  workflow_dispatch:
+    inputs:
+      first_round:
+        description: Next draw number
+        type: string
+        required: true
+      strategy:
+        type: choice
+        options: [random, coverage, grid]
+        default: random
+      comparator:
+        type: choice
+        options: [coverage, grid, random]
+        default: coverage
+permissions:
+  contents: write
+jobs:
+  register:
+    uses: ./.github/workflows/evo-state.yml
+    with:
+      action: register-comparison
+      first_round: ${{ inputs.first_round }}
+      comparison_strategy: ${{ inputs.strategy }}
+      comparator: ${{ inputs.comparator }}

@@ -150,3 +150,12 @@ dmypy.json
 # Temporary files
 *.tmp
 *.temp
+
+# Local EVO-Loto state
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+*.sqlite3.research.lock
+
+# Optional evaluation exports
+*.parquet
