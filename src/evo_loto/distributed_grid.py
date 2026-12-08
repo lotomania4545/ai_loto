@@ -1,4 +1,4 @@
-"""Evaluate a bounded grid batch in two independent workers."""
+"""Evaluate a bounded research batch in two independent workers."""
 import argparse
 import json
 import math
@@ -9,17 +9,19 @@ from pathlib import Path
 
 from .mathematics import DOMAINS
 from .models import Model
-from .research import PROTOCOL, eligible_history, evaluate_candidate
-from .search_spaces import grid_candidate, grid_size
+from .research import GENERATION_SIZE, PROTOCOL, eligible_history, evaluate_candidate, generation_parents
+from .search_spaces import candidate, grid_size
 from .storage import canonical, connect, digest, history, now, validate_history
 
 BATCH = 16
 
 
-def grid_scope(domain, seed, budget):
+def research_scope(domain, seed, budget, strategy):
     if domain not in (*DOMAINS, "all") or not 0 <= seed < 2**32 or not 1 <= budget <= BATCH:
         raise ValueError("invalid grid domain, seed or budget")
-    return canonical([PROTOCOL, seed, domain, False, "grid"])
+    if strategy not in ("grid", "beam"):
+        raise ValueError("distributed strategy must be grid or beam")
+    return canonical([PROTOCOL, seed, domain, False, strategy])
 
 
 def snapshot(db):
@@ -35,8 +37,24 @@ def next_cursor(db, version, scope):
                       (version, scope)).fetchone()[0]
 
 
-def indices(start, shard, domain, budget):
-    return range(start + shard, min(start + budget, grid_size(domain)), 2)
+def plan(db, version, scope, start, domain, seed, budget, strategy):
+    boundary = start - start % GENERATION_SIZE
+    if strategy == "beam":
+        stop = min(start + budget, boundary + GENERATION_SIZE)
+        parents = generation_parents(db, version, scope, boundary, beam=True)
+    else:
+        stop = min(start + budget, grid_size(domain))
+        parents = ()
+    seen = {identifier for identifier, in db.execute(
+        "SELECT model_id FROM trials WHERE version=? AND scope=? AND cursor<? AND metrics IS NOT NULL",
+        (version, scope, start))}
+    entries = {}
+    for cursor in range(start, stop):
+        spec = candidate(strategy, seed, cursor, domain, parents, "")
+        identifier = spec.hypothesis_id
+        entries[cursor] = spec, identifier not in seen
+        seen.add(identifier)
+    return entries
 
 
 def monthly_seconds(db, month):
@@ -46,24 +64,24 @@ def monthly_seconds(db, month):
         (month, month)).fetchone()[0]
 
 
-def worker(db, shard, *, domain="all", seed=0, budget=BATCH):
-    scope = grid_scope(domain, seed, budget)
+def worker(db, shard, *, domain="all", seed=0, budget=BATCH, strategy="grid"):
+    scope = research_scope(domain, seed, budget, strategy)
     if monthly_seconds(db, now()[:7]) >= 3600:
         raise ValueError("monthly research budget reached")
     version, draws = snapshot(db)
     start = next_cursor(db, version, scope)
     rows = []
-    for cursor in indices(start, shard, domain, budget):
-        spec = grid_candidate(seed, cursor, domain, "")
-        metrics, seconds = evaluate_candidate(spec, draws, seed)
+    entries = plan(db, version, scope, start, domain, seed, budget, strategy)
+    for cursor, (spec, pending) in list(entries.items())[shard::2]:
+        metrics, seconds = evaluate_candidate(spec, draws, seed) if pending else (None, 0.)
         rows.append([cursor, spec.hypothesis_id, metrics, seconds])
     body = {"version": version, "eligible": digest(draws), "scope": scope, "budget": budget,
             "start": start, "shard": shard, "rows": rows}
     return {"body": body, "checksum": digest(body)}
 
 
-def merge(db, packets, *, domain="all", seed=0, budget=BATCH):
-    scope = grid_scope(domain, seed, budget)
+def merge(db, packets, *, domain="all", seed=0, budget=BATCH, strategy="grid"):
+    scope = research_scope(domain, seed, budget, strategy)
     if not packets:
         raise ValueError("both grid shards are required")
     db.execute("BEGIN IMMEDIATE")
@@ -73,8 +91,10 @@ def merge(db, packets, *, domain="all", seed=0, budget=BATCH):
         accepted = {}
         shards = set()
         start = packets[0]["body"]["start"]
-        if type(start) is not int or not 0 <= start <= grid_size(domain):
+        current = next_cursor(db, version, scope)
+        if type(start) is not int or not 0 <= start <= current:
             raise ValueError("invalid starting cursor")
+        entries = plan(db, version, scope, start, domain, seed, budget, strategy)
         for packet in packets:
             body = packet["body"]
             shard = body["shard"]
@@ -83,17 +103,20 @@ def merge(db, packets, *, domain="all", seed=0, budget=BATCH):
                     or type(shard) is not int or shard not in (0, 1) or shard in shards):
                 raise ValueError("invalid, duplicate or stale grid packet")
             shards.add(shard)
-            if [row[0] for row in body["rows"]] != list(indices(start, shard, domain, budget)):
+            if [row[0] for row in body["rows"]] != list(entries)[shard::2]:
                 raise ValueError("incomplete grid packet")
             for cursor, identifier, metrics, seconds in body["rows"]:
-                spec = grid_candidate(seed, cursor, domain, "")
+                spec, pending = entries[cursor]
+                valid_metrics = (isinstance(metrics, dict)
+                                 and metrics.get("stage") in ("screened_out", "walk_forward")
+                                 if pending else metrics is None and seconds == 0)
                 if (identifier != spec.hypothesis_id or not math.isfinite(seconds) or seconds < 0
-                        or metrics.get("stage") not in ("screened_out", "walk_forward")):
+                        or not valid_metrics):
                     raise ValueError("invalid grid evaluation")
-                accepted[cursor] = (canonical(Model(spec).serialize()), identifier, canonical(metrics), seconds)
+                accepted[cursor] = (canonical(Model(spec).serialize()), identifier,
+                                    canonical(metrics) if metrics is not None else None, seconds)
         if shards != {0, 1}:
             raise ValueError("both grid shards are required")
-        current = next_cursor(db, version, scope)
         if current != start:
             for cursor, (_, identifier, metrics, _) in accepted.items():
                 stored = db.execute(
@@ -120,8 +143,9 @@ def main():
     parser.add_argument("--domain", default=os.getenv("EVO_GRID_DOMAIN", "all"))
     parser.add_argument("--seed", type=int, default=os.getenv("EVO_GRID_SEED", "0"))
     parser.add_argument("--budget", type=int, default=os.getenv("EVO_GRID_BUDGET", str(BATCH)))
+    parser.add_argument("--strategy", choices=("grid", "beam"), default=os.getenv("EVO_GRID_STRATEGY", "grid"))
     args = parser.parse_args()
-    options = {"domain": args.domain, "seed": args.seed, "budget": args.budget}
+    options = {"domain": args.domain, "seed": args.seed, "budget": args.budget, "strategy": args.strategy}
     if args.command == "worker":
         uri = args.db.resolve().as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as db:

@@ -1,3 +1,4 @@
+import json
 from contextlib import closing
 from datetime import date
 from math import isfinite
@@ -89,3 +90,21 @@ def test_distributed_grid_matches_serial_and_merges_once(domain, seed, budget):
         run(serial, strategy="grid", **options)
         query = "SELECT cursor, model_id, metrics FROM trials ORDER BY cursor"
         assert distributed.execute(query).fetchall() == serial.execute(query).fetchall()
+
+
+def test_distributed_beam_matches_serial_across_generation_boundaries():
+    from src.evo_loto.distributed_grid import merge, worker
+
+    options = {"domain": "frequency", "seed": 7, "strategy": "beam"}
+    with closing(connect(":memory:")) as distributed, closing(connect(":memory:")) as serial:
+        for db in (distributed, serial):
+            load_draws(db, date(2026, 1, 1))
+        for boundary in (8, 16):
+            packets = [worker(distributed, shard, **options) for shard in (0, 1)]
+            assert merge(distributed, packets, **options) == {"inserted": 8, "cursor": boundary}
+            assert merge(distributed, packets, **options) == {"inserted": 0, "cursor": boundary}
+        run(serial, budget=16, **options)
+        query = "SELECT cursor, model_id, metrics FROM trials ORDER BY cursor"
+        assert distributed.execute(query).fetchall() == serial.execute(query).fetchall()
+        assert any(json.loads(payload)["parent_hypothesis_ids"]
+                   for payload, in distributed.execute("SELECT hypothesis FROM trials WHERE cursor>=8"))

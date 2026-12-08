@@ -1,7 +1,12 @@
-name: EVO-Loto distributed grid research
+name: EVO-Loto distributed research
 on:
   workflow_dispatch:
     inputs:
+      strategy:
+        description: Exploration strategy (beam stops at the next generation boundary)
+        type: choice
+        options: [grid, beam]
+        default: grid
       domain:
         description: Research domain (all or a domain supported by research run)
         type: string
@@ -15,6 +20,7 @@ on:
         type: number
         default: 16
 env:
+  EVO_GRID_STRATEGY: ${{ inputs.strategy }}
   EVO_GRID_DOMAIN: ${{ inputs.domain }}
   EVO_GRID_SEED: ${{ inputs.seed }}
   EVO_GRID_BUDGET: ${{ inputs.budget }}
