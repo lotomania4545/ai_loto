@@ -444,3 +444,13 @@ CLI の予測では **--ensemble-members**、GitHub Actions の予測では **EV
     python -m src.evo_loto.cli research run --strategy differential --domain lattice --allocation halving --budget 24
 
 **anneal** は各候補の近傍を探し、温度に応じて短期評価が下がる移動も受け入れます。**differential** は3候補の設定差から新しい候補を提案し、元の候補と比較します。両方式とも有限グリッド上で動き、同じ候補の再提案を避けます。8候補ごとの状態は SQLite に保存されます。手動 Actions では **search_strategy** で方式を選べます。負の対照でも同じ方式を再実行できます。
+
+### 粒子群最適化と多腕バンディット
+
+    python -m src.evo_loto.cli research run --strategy particle --budget 24
+    python -m src.evo_loto.cli research run --strategy bandit --budget 24
+    python -m src.evo_loto.cli experiment negative-control --strategy bandit --budget 16
+
+**particle** は各粒子の速度と自己最良点、群全体の最良点から有限グリッド上の次の位置を提案します。**bandit** は数学分野を腕とし、初期評価の平均一致数と評価回数を使って上側信頼限界を計算します。未評価の分野を試しながら有望な分野に候補を配分します。複数分野への配分を比較するには **--domain all** を使います。
+
+両方式は8候補ごとに状態を保存し、同じ設定で再開できます。手動 Actions では **search_strategy** から選択できます。

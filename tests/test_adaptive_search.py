@@ -4,7 +4,7 @@ from random import Random
 
 import pytest
 
-from src.evo_loto.adaptive_search import accept, grid_index, grid_vector
+from src.evo_loto.adaptive_search import accept, bandit_plan, grid_index, grid_vector, particle_step
 from src.evo_loto.experiments import negative_control
 from src.evo_loto.research import run
 from src.evo_loto.search_spaces import grid_size
@@ -25,7 +25,8 @@ def test_annealing_can_accept_a_decline_and_differential_rejects_it():
     assert accept("differential", 1, 1.01, 1, Random(1))
 
 
-@pytest.mark.parametrize(("strategy", "allocation"), [("anneal", "fixed"), ("differential", "halving")])
+@pytest.mark.parametrize(("strategy", "allocation"), [("anneal", "fixed"), ("differential", "halving"),
+                                                             ("particle", "halving"), ("bandit", "fixed")])
 def test_adaptive_optimizers_resume_mid_cohort_and_exhaust_grid(strategy, allocation):
     with closing(connect(":memory:")) as whole, closing(connect(":memory:")) as split:
         for db in (whole, split):
@@ -52,3 +53,20 @@ def test_adaptive_optimizer_is_available_in_negative_control():
         assert result["candidates_per_search"] == 10
         assert len(result["null_max_fitness"]) == 2
         assert db.execute("SELECT COUNT(*) FROM optimizer_cohorts").fetchone() == (0,)
+
+
+def test_particle_updates_velocity_towards_global_best():
+    proposal, velocity = particle_step(0, 0, 12, [0., 0., 0.], "frequency", Random(2))
+    assert 0 < proposal < 18
+    assert velocity[1] > 0
+    assert velocity[0] == velocity[2] == 0
+
+
+def test_bandit_explores_then_prefers_stronger_arm_given_equal_trials():
+    initial = bandit_plan("all", 8, None, [], set(), Random(1))
+    assert len({grid_vector(i, "all")[0] for i in initial["proposals"]}) == 8
+    initial["proposals"] = []
+    initial["arms"] = [[10, 0.] for _ in initial["arms"]]
+    initial["arms"][5][1] = 10.
+    proposed = bandit_plan("all", 1, initial, [], set(), Random(1))
+    assert grid_vector(proposed["proposals"][0], "all")[0] == 5
