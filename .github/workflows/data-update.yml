@@ -34,3 +34,7 @@ jobs:
     uses: ./.github/workflows/evo-state.yml
     with:
       action: data
+      line_notification: true
+    secrets:
+      LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+      LINE_RECIPIENT_ID: ${{ secrets.LINE_RECIPIENT_ID }}

@@ -118,3 +118,33 @@ def test_line_delivery_uses_stable_retry_key_and_skips_expired(monkeypatch):
     forecast["deadline"] = current.isoformat()
     assert not line_delivery.deliver(forecast)
     assert len(sent) == 2
+
+
+def test_line_result_sends_only_recent_settled_latest_draw(monkeypatch, tmp_path):
+    from datetime import date, timezone
+
+    from src.evo_loto import line_delivery
+    from src.evo_loto.storage import canonical
+
+    database = tmp_path / "state.sqlite3"
+    messages = []
+    def send(*args):
+        messages.append(args)
+        return True
+
+    monkeypatch.setattr(line_delivery, "send", send)
+    with closing(connect(database)) as db:
+        load_draws(db, date(2026, 1, 1))
+        assert not line_delivery.deliver_result(database)
+        current = datetime.now(timezone.utc)
+        db.execute("INSERT INTO outcomes VALUES (?,?,?)",
+                   (64, (current - timedelta(days=2)).isoformat(), canonical({"hits": [2, 3]})))
+        db.commit()
+        assert not line_delivery.deliver_result(database)
+        db.execute("UPDATE outcomes SET evaluated_at=?", (current.isoformat(),))
+        db.commit()
+        assert line_delivery.deliver_result(database)
+        assert line_delivery.deliver_result(database)
+    assert messages[0] == messages[1]
+    assert "第64回" in messages[0][0]
+    assert "各口の一致数 2、3" in messages[0][0]

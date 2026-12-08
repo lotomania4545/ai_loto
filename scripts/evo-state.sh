@@ -90,5 +90,7 @@ if [[ ${DRY_RUN:-false} == true ]]; then exit 0; fi
 persist_state
 if [[ $EVO_ACTION == predict && -n ${EVO_LINE_PAYLOAD:-} ]]; then
   (umask 077; printf '%s\n' "$forecast" > "$EVO_LINE_PAYLOAD")
+elif [[ $EVO_ACTION == data && ${operation_status:-0} == 0 && -n ${EVO_LINE_RESULT_DB:-} ]]; then
+  (umask 077; cp -- "$EVO_DB" "$EVO_LINE_RESULT_DB")
 fi
 exit "${operation_status:-0}"
