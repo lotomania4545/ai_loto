@@ -92,10 +92,11 @@ def test_distributed_grid_matches_serial_and_merges_once(domain, seed, budget):
         assert distributed.execute(query).fetchall() == serial.execute(query).fetchall()
 
 
-def test_distributed_beam_matches_serial_across_generation_boundaries():
+@pytest.mark.parametrize("strategy", ["beam", "evolution"])
+def test_distributed_parent_selection_matches_serial_across_generation_boundaries(strategy):
     from src.evo_loto.distributed_grid import merge, worker
 
-    options = {"domain": "frequency", "seed": 7, "strategy": "beam"}
+    options = {"domain": "frequency", "seed": 7, "strategy": strategy}
     with closing(connect(":memory:")) as distributed, closing(connect(":memory:")) as serial:
         for db in (distributed, serial):
             load_draws(db, date(2026, 1, 1))
@@ -103,7 +104,10 @@ def test_distributed_beam_matches_serial_across_generation_boundaries():
             packets = [worker(distributed, shard, **options) for shard in (0, 1)]
             assert merge(distributed, packets, **options) == {"inserted": 8, "cursor": boundary}
             assert merge(distributed, packets, **options) == {"inserted": 0, "cursor": boundary}
-        run(serial, budget=16, **options)
+        if strategy == "evolution":
+            run(serial, budget=16, domain=options["domain"], seed=options["seed"], evolve=True)
+        else:
+            run(serial, budget=16, **options)
         query = "SELECT cursor, model_id, metrics FROM trials ORDER BY cursor"
         assert distributed.execute(query).fetchall() == serial.execute(query).fetchall()
         assert any(json.loads(payload)["parent_hypothesis_ids"]

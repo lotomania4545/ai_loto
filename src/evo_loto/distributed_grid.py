@@ -16,7 +16,7 @@ from .search_spaces import candidate, grid_size
 from .storage import canonical, connect, digest, history, now, validate_history
 
 BATCH = 16
-STRATEGIES = ("grid", "beam", "bayesian")
+STRATEGIES = ("grid", "beam", "bayesian", "evolution")
 
 
 def research_scope(domain, seed, budget, strategy):
@@ -24,7 +24,8 @@ def research_scope(domain, seed, budget, strategy):
         raise ValueError("invalid grid domain, seed or budget")
     if strategy not in STRATEGIES:
         raise ValueError("unknown distributed research strategy")
-    return canonical([PROTOCOL, seed, domain, False, strategy])
+    evolve = strategy == "evolution"
+    return canonical([PROTOCOL, seed, domain, evolve, "coverage" if evolve else strategy])
 
 
 def snapshot(db):
@@ -45,7 +46,7 @@ def plan(db, version, scope, start, domain, seed, budget, strategy):
     stop = start + budget
     if strategy != "grid":
         stop = min(stop, boundary + GENERATION_SIZE)
-    if strategy != "beam":
+    if strategy in ("grid", "bayesian"):
         stop = min(stop, grid_size(domain))
     if strategy == "bayesian" and start < stop:
         cohort = propose_bayesian(db, version, scope, seed, domain, boundary)
@@ -53,8 +54,10 @@ def plan(db, version, scope, start, domain, seed, budget, strategy):
         if len(proposals) != stop - start:
             raise ValueError("incomplete Bayesian candidate cohort")
     else:
-        parents = generation_parents(db, version, scope, boundary, beam=True) if strategy == "beam" else ()
-        proposals = [candidate(strategy, seed, cursor, domain, parents, "") for cursor in range(start, stop)]
+        parents = (generation_parents(db, version, scope, boundary, beam=strategy == "beam")
+                   if strategy in ("beam", "evolution") else ())
+        method = "coverage" if strategy == "evolution" else strategy
+        proposals = [candidate(method, seed, cursor, domain, parents, "") for cursor in range(start, stop)]
     seen = {identifier for identifier, in db.execute(
         "SELECT model_id FROM trials WHERE version=? AND scope=? AND cursor<? AND metrics IS NOT NULL",
         (version, scope, start))}

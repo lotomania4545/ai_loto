@@ -5,7 +5,7 @@ on:
       strategy:
         description: Exploration strategy (adaptive strategies stop at the next generation boundary)
         type: choice
-        options: [grid, beam, bayesian]
+        options: [grid, beam, bayesian, evolution]
         default: grid
       domain:
         description: Research domain (all or a domain supported by research run)
