@@ -21,8 +21,8 @@ from .bayesian import OBSERVATIONS
 from .search_spaces import STRATEGIES, bayesian_cohort, candidate, grid_candidate, space_size
 from .storage import canonical, digest, history, now, validate_history
 
-PROTOCOL = "walk-v12"
-RANKING_PROTOCOLS = ("walk-v5", "walk-v6", "walk-v7", "walk-v8", "walk-v9", "walk-v10", "walk-v11", PROTOCOL)
+PROTOCOL = "walk-v13"
+RANKING_PROTOCOLS = ("walk-v5", "walk-v6", "walk-v7", "walk-v8", "walk-v9", "walk-v10", "walk-v11", "walk-v12", PROTOCOL)
 GENERATION_SIZE = 8
 
 
@@ -52,7 +52,7 @@ def ranking(db, data_version, limit=10):
         "SELECT t.hypothesis, t.metrics, t.seconds + COALESCE((SELECT SUM(r.seconds) "
         "FROM halving_rungs r WHERE r.version=t.version AND r.scope=t.scope AND r.cursor=t.cursor),0) "
         "FROM trials t WHERE t.version=? AND t.metrics IS NOT NULL "
-        "AND json_extract(t.scope, '$[0]') IN (?,?,?,?,?,?,?,?) ORDER BY t.scope, t.cursor",
+        "AND json_extract(t.scope, '$[0]') IN (?,?,?,?,?,?,?,?,?) ORDER BY t.scope, t.cursor",
         (data_version, *RANKING_PROTOCOLS))
     distinct: dict[str, tuple] = {}
     for spec, metrics, seconds in rows:

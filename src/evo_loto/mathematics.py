@@ -11,7 +11,7 @@ LAYOUTS = ("row", "column", "reverse", "snake", "zigzag", "spiral", "rotate", "m
            "diagonal", "prime", "modulo", "sequence", "bit", "permutation")
 DOMAINS = ("frequency", "recency", "gap", "trend", "number_theory", "sequence", "lattice",
            "geometry", "multidimensional", "graph", "signal", "nonlinear",
-           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle", "gap_survival", "haar_detail", "pagerank", "markov_transition", "dct_smooth", "change_point", "autoregression", "local_level")
+           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle", "gap_survival", "haar_detail", "pagerank", "markov_transition", "dct_smooth", "change_point", "autoregression", "local_level", "hidden_markov")
 
 
 def lattice(width, layout="row", seed=0):
@@ -62,6 +62,8 @@ def features(domain, history, window, lag, width, layout, seed):
         return [0.] * 43
     last = recent[-1]
     counts = Counter(n for draw in recent for n in draw)
+    if domain == "hidden_markov":
+        return hidden_markov_scores(recent)
     if domain == "local_level":
         return local_level_scores(recent)
     if domain == "autoregression":
@@ -308,3 +310,24 @@ def local_level_scores(recent):
         scores = [score + gain * (int(number in observed) - score)
                   for number, score in zip(UNIVERSE, scores, strict=True)]
     return scores
+
+
+
+def hidden_markov_scores(recent):
+    """Filter symmetric low/high occurrence regimes and score the next observation."""
+    base_rate = 6 / len(UNIVERSE)
+    low_rate, high_rate = base_rate * 0.5, base_rate * 1.5
+    switch = 0.05
+    persistence = 1 - 2 * switch
+    high_state = [0.5] * len(UNIVERSE)
+    for draw in recent:
+        observed = set(draw)
+        for index, number in enumerate(UNIVERSE):
+            prior = switch + persistence * high_state[index]
+            if number in observed:
+                high, low = high_rate, low_rate
+            else:
+                high, low = 1 - high_rate, 1 - low_rate
+            high_state[index] = prior * high / (prior * high + (1 - prior) * low)
+    return [low_rate + (high_rate - low_rate) * (switch + persistence * probability)
+            for probability in high_state]
