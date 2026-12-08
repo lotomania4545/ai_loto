@@ -11,7 +11,7 @@ LAYOUTS = ("row", "column", "reverse", "snake", "zigzag", "spiral", "rotate", "m
            "diagonal", "prime", "modulo", "sequence", "bit", "permutation")
 DOMAINS = ("frequency", "recency", "gap", "trend", "number_theory", "sequence", "lattice",
            "geometry", "multidimensional", "graph", "signal", "nonlinear",
-           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle", "gap_survival", "haar_detail", "pagerank", "markov_transition", "dct_smooth", "change_point")
+           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle", "gap_survival", "haar_detail", "pagerank", "markov_transition", "dct_smooth", "change_point", "autoregression")
 
 
 def lattice(width, layout="row", seed=0):
@@ -62,6 +62,8 @@ def features(domain, history, window, lag, width, layout, seed):
         return [0.] * 43
     last = recent[-1]
     counts = Counter(n for draw in recent for n in draw)
+    if domain == "autoregression":
+        return autoregression_scores(recent, counts)
     if domain == "change_point":
         return change_point_scores(recent, counts)
     if domain == "dct_smooth":
@@ -259,4 +261,30 @@ def change_point_scores(recent, totals):
             score = scale * (after - before)
             if abs(score) > abs(scores[index]):
                 scores[index] = score
+    return scores
+
+
+
+def autoregression_scores(recent, totals):
+    """Fit a binary-indicator AR(1) with an unpenalized intercept and ridge slope."""
+    if len(recent) == 1:
+        return [float(n in recent[0]) for n in UNIVERSE]
+    first, last = set(recent[0]), set(recent[-1])
+    overlaps: Counter[int] = Counter()
+    previous = first
+    for draw in recent[1:]:
+        current = set(draw)
+        overlaps.update(previous & current)
+        previous = current
+    pairs = len(recent) - 1
+    scores = []
+    for number in UNIVERSE:
+        predictor_sum = totals[number] - int(number in last)
+        response_sum = totals[number] - int(number in first)
+        predictor_mean = predictor_sum / pairs
+        covariance = overlaps[number] - predictor_mean * response_sum
+        variance = predictor_sum * (1 - predictor_mean)
+        slope = covariance / (variance + 1)
+        score = response_sum / pairs + slope * (int(number in last) - predictor_mean)
+        scores.append(score)
     return scores

@@ -106,7 +106,7 @@ def test_explicit_end_round_excludes_later_outcomes_and_preserves_reserve():
         assert nested_validation(db, **options) == result
 
 
-@pytest.mark.parametrize("registered_protocol", ["walk-v5", "walk-v6", "walk-v7", "walk-v8", "walk-v9", "walk-v10"])
+@pytest.mark.parametrize("registered_protocol", ["walk-v5", "walk-v6", "walk-v7", "walk-v8", "walk-v9", "walk-v10", "walk-v11"])
 def test_preregistered_comparison_requires_future_draws_and_resolves_once(
         monkeypatch, tmp_path, registered_protocol):
     import sqlite3
@@ -214,3 +214,18 @@ def test_change_point_scores_are_signed_and_past_only():
     assert scores[12:] == [0.] * 31
     assert features("change_point", [*draws, older], 8, 2, 7, "row", 0) == scores
     assert features("change_point", draws[:7], 8, 1, 7, "row", 0) == [0.] * 43
+
+
+
+def test_autoregression_learns_alternation_from_past_pairs():
+    from src.evo_loto.mathematics import features
+
+    odd = (1, 2, 3, 4, 5, 6)
+    even = (7, 8, 9, 10, 11, 12)
+    draws = [odd, even] * 4
+    scores = features("autoregression", draws, 8, 1, 7, "row", 0)
+    assert scores[:6] == pytest.approx([15 / 19] * 6)
+    assert scores[6:12] == pytest.approx([4 / 19] * 6)
+    assert scores[12:] == [0.] * 31
+    assert features("autoregression", [*draws, odd], 8, 2, 7, "row", 0) == scores
+    assert features("autoregression", [odd], 8, 1, 7, "row", 0) == [1.] * 6 + [0.] * 37
