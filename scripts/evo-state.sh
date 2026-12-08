@@ -73,7 +73,8 @@ case "$EVO_ACTION" in
       EVO_PREDICTION_DEADLINE="$(TZ=Asia/Tokyo date +%F)T${EVO_CUTOFF:?configure EVO_CUTOFF}+09:00"
       export EVO_PREDICTION_DEADLINE
     fi
-    "${cli[@]}" predict "${extra[@]}"
+    forecast=$("${cli[@]}" predict "${extra[@]}")
+    printf '%s\n' "$forecast"
     ;;
   nested-merge) python -m src.evo_loto.distributed --db "$EVO_DB" merge "$EVO_PACKETS"/fold-{0,1}.json ;;
   register-comparison)
@@ -87,4 +88,7 @@ esac
 if [[ ${operation_status:-0} -gt 1 ]]; then exit "$operation_status"; fi
 if [[ ${DRY_RUN:-false} == true ]]; then exit 0; fi
 persist_state
+if [[ $EVO_ACTION == predict && -n ${EVO_LINE_PAYLOAD:-} ]]; then
+  (umask 077; printf '%s\n' "$forecast" > "$EVO_LINE_PAYLOAD")
+fi
 exit "${operation_status:-0}"

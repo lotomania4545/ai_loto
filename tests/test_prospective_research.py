@@ -89,3 +89,32 @@ def test_negative_control_is_reproducible_and_isolated():
     with closing(connect(":memory:")) as db:
         load_draws(db, datetime.now().date())
         assert result == negative_control(db, budget=3, replicates=3, seed=42, evolve=True)
+
+
+def test_line_delivery_uses_stable_retry_key_and_skips_expired(monkeypatch):
+    from datetime import timezone
+    from urllib.error import HTTPError
+
+    from src.evo_loto import line_delivery
+
+    current = datetime.now(timezone.utc)
+    forecast = {"round": 65, "created_at": current.isoformat(),
+                "deadline": (current + timedelta(days=1)).isoformat(),
+                "tickets": [[1, 2, 3, 4, 5, 6]], "verification": "research"}
+    sent = []
+
+    def send(message, *, enabled, retry_key):
+        assert enabled
+        sent.append((message, retry_key))
+        if len(sent) == 2:
+            raise HTTPError("https://api.line.me", 409, "Conflict",
+                            {"x-line-accepted-request-id": "accepted"}, None)
+        return True
+
+    monkeypatch.setattr(line_delivery, "line_notify", send)
+    assert line_delivery.deliver(forecast)
+    assert line_delivery.deliver(forecast)
+    assert sent[0] == sent[1]
+    forecast["deadline"] = current.isoformat()
+    assert not line_delivery.deliver(forecast)
+    assert len(sent) == 2

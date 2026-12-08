@@ -22,3 +22,7 @@
 `ENABLE_EVO_BACKUPS=true` と `ENABLE_EVO_ARTIFACTS=true` を設定すると、既定ブランチのメンテナンスを手動起動してバックアップを作成できる。既存の `ENABLE_EVO_SCHEDULES=true` を有効にした場合は週次でも作成する。バックアップ処理には既存の `evo-state` が必要で、読み取り権限で動作する。
 
 SQLiteのコピーを別ディレクトリで開き、整合性と抽選履歴の連続性を検査する。検査を通過した64 MiB未満のバックアップは、実行IDと試行番号付きのArtifactとして21日間保持する。バックアップには研究記録と予測記録も含まれる。復旧時は取得したSQLiteを別ファイルとして開き、`evo-loto --db 復旧用ファイル system doctor` で確認する。
+
+### 予測のLINE通知
+
+予測ワークフローで通知を有効にするには、リポジトリ変数 `ENABLE_LINE_NOTIFICATION=true` と、GitHub Secretsの `LINE_CHANNEL_ACCESS_TOKEN`、`LINE_RECIPIENT_ID` が必要。状態ブランチに予測が保存された後、締切前の予測をLINE Messaging APIに送信する。同じ予測の再実行には同じリトライキーを使う。送信が失敗した場合は通知ステップにエラーが表示される。締切前であれば再実行できる。

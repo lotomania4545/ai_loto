@@ -145,7 +145,7 @@ def settle(db):
     return count
 
 
-def line_notify(message, enabled=False):
+def line_notify(message, enabled=False, *, retry_key=None):
     token = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN")
     recipient = os.environ.get("LINE_RECIPIENT_ID")
     if not enabled or not token or not recipient:
@@ -156,5 +156,7 @@ def line_notify(message, enabled=False):
                       data=canonical({"to": recipient, "messages": [{"type": "text", "text": message}]
                                       }).encode(),
                       headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    if retry_key:
+        request.add_header("X-Line-Retry-Key", retry_key)
     with urlopen(request, timeout=10):
         return True
