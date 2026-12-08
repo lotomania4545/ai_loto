@@ -17,6 +17,7 @@ from .mathematics import DOMAINS
 from .multiobjective import select as pareto_select
 from .nested_validation import NESTED_PROTOCOL, NESTED_STRATEGIES, nested_validation
 from .parquet_export import MAX_ROWS, export_evaluations
+from .preregistered import register, resolve
 from .prediction import line_notify, predict, settle
 from .search_spaces import STRATEGIES, space_size
 from .storage import backup, connect, history, ingest, validate_history, version
@@ -77,9 +78,14 @@ def parser():
         command.add_argument("--allocation", choices=ALLOCATIONS, default="fixed")
         if method != "evolve":
             command.add_argument("--strategy", choices=STRATEGIES, default="coverage")
-    evaluation = add("evaluate", ("run", "holdout", "nested"))
+    evaluation = add("evaluate", ("run", "holdout", "nested", "register-comparison", "resolve-comparison"))
     holdout = evaluation["holdout"]
     holdout.add_argument("--train-window", type=int)
+    registration = evaluation["register-comparison"]
+    registration.add_argument("--first-round", required=True, type=int)
+    registration.add_argument("--strategy", required=True, choices=NESTED_STRATEGIES)
+    registration.add_argument("--comparator", required=True, choices=NESTED_STRATEGIES)
+    evaluation["resolve-comparison"].add_argument("plan_id")
     nested = evaluation["nested"]
     nested.add_argument("--seed", type=int, default=0)
     nested.add_argument("--domain", choices=("all", *DOMAINS), default="all")
@@ -277,6 +283,10 @@ def dispatch(db, args):
                     "front": pareto_select(shortlist, len(shortlist), first_front_only=True)}
         case ("models", "rank"):
             return {"ranking": research.ranking(db, version(db))}
+        case ("evaluate", "register-comparison"):
+            return register(db, args.first_round, args.strategy, args.comparator)
+        case ("evaluate", "resolve-comparison"):
+            return resolve(db, args.plan_id)
         case ("evaluate", "nested"):
             return nested_validation(db, seed=args.seed, domain=args.domain, strategy=args.strategy,
                                      candidates=args.candidates, folds=args.folds, inner_rounds=args.inner_rounds,

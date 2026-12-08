@@ -74,6 +74,16 @@ def connect(path):
             BEGIN SELECT RAISE(ABORT, 'immutable competition'); END;
         CREATE TABLE IF NOT EXISTS research_experiments (
             id TEXT PRIMARY KEY, created_at TEXT NOT NULL, protocol TEXT NOT NULL, payload TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS nested_comparison_replace BEFORE INSERT ON research_experiments
+            WHEN EXISTS (SELECT 1 FROM research_experiments WHERE id=new.id
+                AND protocol IN ('nested-comparison-plan-v1', 'nested-comparison-result-v1'))
+            BEGIN SELECT RAISE(IGNORE); END;
+        CREATE TRIGGER IF NOT EXISTS nested_comparison_update BEFORE UPDATE ON research_experiments
+            WHEN old.protocol IN ('nested-comparison-plan-v1', 'nested-comparison-result-v1')
+            BEGIN SELECT RAISE(ABORT, 'immutable nested comparison'); END;
+        CREATE TRIGGER IF NOT EXISTS nested_comparison_delete BEFORE DELETE ON research_experiments
+            WHEN old.protocol IN ('nested-comparison-plan-v1', 'nested-comparison-result-v1')
+            BEGIN SELECT RAISE(ABORT, 'immutable nested comparison'); END;
         CREATE TABLE IF NOT EXISTS holdouts (
             start_round INTEGER NOT NULL, end_round INTEGER NOT NULL, created_at TEXT NOT NULL,
             model_id TEXT NOT NULL, version TEXT NOT NULL, metrics TEXT NOT NULL,

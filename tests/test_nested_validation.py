@@ -104,3 +104,30 @@ def test_explicit_end_round_excludes_later_outcomes_and_preserves_reserve():
             nested_validation(db, folds=2, end_round=65)
         db.execute("UPDATE draws SET numbers=? WHERE round=61", (canonical([1, 2, 3, 4, 5, 6]),))
         assert nested_validation(db, **options) == result
+
+
+def test_preregistered_comparison_requires_future_draws_and_resolves_once(monkeypatch):
+    import sqlite3
+
+    from src.evo_loto import preregistered
+
+    monkeypatch.setattr(preregistered, "now", lambda: "2026-01-01T00:00:00+00:00")
+    with closing(connect(":memory:")) as db:
+        load_draws(db, date(2026, 1, 1))
+        with pytest.raises(ValueError, match="immediately"):
+            preregistered.register(db, 64, "random", "coverage")
+        plan = preregistered.register(db, 65, "random", "coverage")
+        with pytest.raises(ValueError, match="already covers"):
+            preregistered.register(db, 65, "coverage", "grid")
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute("DELETE FROM research_experiments WHERE id=?", (plan["id"],))
+        db.rollback()
+        assert preregistered.resolve(db, plan["id"])["earliest_resolution_round"] == 96
+        db.execute("DELETE FROM draws")
+        load_draws(db, date(2026, 2, 2), count=96)
+        result = preregistered.resolve(db, plan["id"])
+        assert result["status"] == "resolved"
+        assert result["first_round"] == 65
+        assert result["end_round"] == 80
+        assert result["evaluations"][0]["splits"][0]["outer"]["start_round"] == 65
+        assert preregistered.resolve(db, plan["id"]) == result
