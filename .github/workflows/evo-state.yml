@@ -65,10 +65,12 @@ jobs:
         with:
           python-version: '3.12'
       - name: Run and persist state
+        id: state
         env:
           EVO_FIRST_ROUND: ${{ inputs.first_round }}
           EVO_COMPARISON_STRATEGY: ${{ inputs.comparison_strategy }}
           EVO_COMPARATOR: ${{ inputs.comparator }}
+          EVO_LINE_RESEARCH: ${{ inputs.action == 'research' && inputs.line_notification && vars.ENABLE_LINE_NOTIFICATION == 'true' && format('{0}/evo-line-research.jsonl', runner.temp) || '' }}
           EVO_LINE_RESULT_DB: ${{ inputs.action == 'data' && inputs.line_notification && vars.ENABLE_LINE_NOTIFICATION == 'true' && format('{0}/evo-line-result.sqlite3', runner.temp) || '' }}
           EVO_LINE_PAYLOAD: ${{ inputs.action == 'predict' && inputs.line_notification && vars.ENABLE_LINE_NOTIFICATION == 'true' && format('{0}/evo-line-forecast.json', runner.temp) || '' }}
           EVO_ACTION: ${{ inputs.action }}
@@ -101,3 +103,17 @@ jobs:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_RECIPIENT_ID: ${{ secrets.LINE_RECIPIENT_ID }}
         run: python -m src.evo_loto.line_delivery --result "$RUNNER_TEMP/evo-line-result.sqlite3"
+      - name: Send research status to LINE
+        if: >-
+          ${{ !cancelled() && (steps.state.outcome == 'success' || steps.state.outcome == 'failure') &&
+              inputs.action == 'research' && inputs.line_notification && !inputs.dry_run &&
+              vars.ENABLE_LINE_NOTIFICATION == 'true' }}
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_RECIPIENT_ID: ${{ secrets.LINE_RECIPIENT_ID }}
+          STATE_OUTCOME: ${{ steps.state.outcome }}
+        run: |
+          options=()
+          if [[ "$STATE_OUTCOME" == failure ]]; then options+=(--failed); fi
+          python -m src.evo_loto.line_delivery "$RUNNER_TEMP/evo-line-research.jsonl" \
+            --research "$GITHUB_REPOSITORY:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" "${options[@]}"

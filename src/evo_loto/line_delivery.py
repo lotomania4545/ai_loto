@@ -39,6 +39,19 @@ def deliver_result(database):
     return send(message, f"evo-loto-result:{draw}:{evaluated_at}")
 
 
+def deliver_research(path, identity, failed=False):
+    batches = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+    if not batches and not failed:
+        return False
+    processed = sum(batch["processed"] for batch in batches)
+    labels = {"resource_budget": "実行時間・月間計算時間・保存容量のいずれかの上限に到達",
+              "candidate_budget": "指定候補数に到達", "space_exhausted": "探索範囲を完了",
+              "interrupted": "中断"}
+    reason = "実行失敗。GitHub Actionsのログを確認" if failed else labels[batches[-1]["stop"]]
+    message = f"EVO-Loto 研究実行\n保存済み処理件数 {processed}件\n{reason}"
+    return send(message, f"evo-loto-research:{identity}")
+
+
 def send(message, identity):
     retry_key = str(uuid5(NAMESPACE_URL, identity))
     try:
@@ -53,9 +66,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("forecast", type=Path)
     parser.add_argument("--result", action="store_true", help="Read the latest settled result from SQLite")
+    parser.add_argument("--research", metavar="RUN_ATTEMPT")
+    parser.add_argument("--failed", action="store_true")
     args = parser.parse_args()
     try:
-        sent = deliver_result(args.forecast) if args.result else deliver(json.loads(args.forecast.read_text()))
+        if args.research:
+            sent = deliver_research(args.forecast, args.research, args.failed)
+        elif args.result:
+            sent = deliver_result(args.forecast)
+        else:
+            sent = deliver(json.loads(args.forecast.read_text()))
     except (OSError, ValueError, KeyError, sqlite3.Error):
         print('{"line_delivery":"failed"}')
         return 1

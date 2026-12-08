@@ -62,10 +62,16 @@ case "$EVO_ACTION" in
       printf '%s\n' "$result"
       if [[ ${DRY_RUN:-false} == true ]]; then exit 0; fi
       persist_state
+      if [[ -n ${EVO_LINE_RESEARCH:-} ]]; then
+        (umask 077; printf '%s\n' "$result" >> "$EVO_LINE_RESEARCH")
+      fi
       stop=$(python -c 'import json,sys; print(json.load(sys.stdin)["stop"])' <<< "$result")
       if [[ $stop != candidate_budget ]]; then break; fi
       remaining=$((remaining - batch))
     done
+    if [[ ${stop:-} == candidate_budget && $remaining -gt 0 && -n ${EVO_LINE_RESEARCH:-} ]]; then
+      printf '%s\n' '{"stop":"resource_budget","processed":0}' >> "$EVO_LINE_RESEARCH"
+    fi
     exit 0
     ;;
   predict)

@@ -148,3 +148,20 @@ def test_line_result_sends_only_recent_settled_latest_draw(monkeypatch, tmp_path
     assert messages[0] == messages[1]
     assert "第64回" in messages[0][0]
     assert "各口の一致数 2、3" in messages[0][0]
+
+
+def test_line_research_reports_saved_batches_and_failures(monkeypatch, tmp_path):
+    from src.evo_loto import line_delivery
+
+    monkeypatch.setattr(line_delivery, "send", lambda message, identity: (message, identity))
+    path = tmp_path / "batches.jsonl"
+    assert not line_delivery.deliver_research(path, "run:1")
+    message, _ = line_delivery.deliver_research(path, "run:1", failed=True)
+    assert "実行失敗" in message
+    assert "0件" in message
+    path.write_text('{"processed":24,"stop":"candidate_budget"}\n'
+                    '{"processed":3,"stop":"resource_budget"}\n')
+    message, identity = line_delivery.deliver_research(path, "run:2")
+    assert "27件" in message
+    assert "上限に到達" in message
+    assert identity == "evo-loto-research:run:2"
