@@ -6,6 +6,7 @@ import signal
 import sqlite3
 import sys
 from contextlib import closing, contextmanager
+from html import escape
 from pathlib import Path
 
 from . import champion, research
@@ -222,7 +223,7 @@ def report(db, output):
         rows.extend(["", "## ネストした時系列評価", "",
                      f"- 外側評価 {nested['outer_draws']}回、学習窓 {str(window) + '回' if window else '拡張'}。",
                      f"- 平均一致 {nested['mean']:.3f}、無作為対照 {nested['baseline_mean']:.3f}。"])
-    for index, (_, plan, result) in enumerate(comparisons(db)):
+    for index, (_, plan, result, block) in enumerate(comparisons(db)):
         if index == 0:
             rows.extend(["", "## 事前登録した探索方式の比較", ""])
         first, end = plan["first_round"], plan["end_round"]
@@ -232,6 +233,9 @@ def report(db, output):
             first_eval, second_eval = result["evaluations"]
             rows.append(f"{label}。平均一致 {first_eval['mean']:.3f} / {second_eval['mean']:.3f}、"
                         f"差 {result['mean_difference']:+.3f}。")
+        elif block:
+            reason = escape(" ".join(block["reason"].split()), quote=False)
+            rows.append(f"{label}。評価保留。直近の理由「{reason}」。")
         else:
             rows.append(f"{label}。未確定。評価開始可能回は第{end + 16}回。")
     experiments = db.execute("SELECT payload FROM research_experiments WHERE protocol=? "

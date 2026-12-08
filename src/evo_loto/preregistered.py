@@ -9,6 +9,7 @@ from .storage import canonical, digest, history, now, validate_history
 
 PLAN = "nested-comparison-plan-v1"
 RESULT = "nested-comparison-result-v1"
+BLOCK = "nested-comparison-block-v1"
 JAPAN = ZoneInfo("Asia/Tokyo")
 
 
@@ -78,18 +79,27 @@ def comparisons(db):
     for identifier, payload in rows:
         saved = db.execute("SELECT payload FROM research_experiments WHERE id=?",
                            (digest([RESULT, identifier]),)).fetchone()
-        yield identifier, json.loads(payload), json.loads(saved[0]) if saved else None
+        block = db.execute("SELECT payload FROM research_experiments WHERE id=?",
+                           (digest([BLOCK, identifier]),)).fetchone()
+        yield (identifier, json.loads(payload), json.loads(saved[0]) if saved else None,
+               json.loads(block[0]) if block else None)
 
 
 def resolve_ready(db):
     latest = db.execute("SELECT MAX(round) FROM draws").fetchone()[0] or 0
     results = []
-    for identifier, plan, saved in comparisons(db):
+    for identifier, plan, saved, _ in comparisons(db):
         if saved or latest < plan["end_round"] + 16:
             continue
         try:
             result = resolve(db, identifier)
         except ValueError as error:
             result = {"plan_id": identifier, "status": "blocked", "reason": str(error)}
+            with db:
+                db.execute(
+                    "INSERT INTO research_experiments VALUES (?,?,?,?) "
+                    "ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at, payload=excluded.payload "
+                    "WHERE research_experiments.payload != excluded.payload",
+                    (digest([BLOCK, identifier]), now(), BLOCK, canonical(result)))
         results.append(result)
     return results

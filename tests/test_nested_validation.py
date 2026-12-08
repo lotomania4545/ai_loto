@@ -130,10 +130,20 @@ def test_preregistered_comparison_requires_future_draws_and_resolves_once(monkey
         assert "未確定" in output.read_text()
         monkeypatch.setattr(cli, "ingest", lambda *_: {})
         args = cli.parser().parse_args(["data", "update"])
+        db.execute("UPDATE draws SET day='2026-01-01' WHERE round=65")
+        db.commit()
+        blocked, = cli.dispatch(db, args)["comparisons"]
+        assert blocked["status"] == "blocked"
+        cli.report(db, output)
+        assert "評価保留" in output.read_text()
+        assert blocked["reason"] in output.read_text()
+        db.execute("UPDATE draws SET day='2026-01-02' WHERE round=65")
+        db.commit()
         result, = cli.dispatch(db, args)["comparisons"]
         assert cli.dispatch(db, args)["comparisons"] == []
         cli.report(db, output)
         assert "第65〜80回、random / coverage。平均一致" in output.read_text()
+        assert "評価保留" not in output.read_text()
         assert result["status"] == "resolved"
         assert result["first_round"] == 65
         assert result["end_round"] == 80
