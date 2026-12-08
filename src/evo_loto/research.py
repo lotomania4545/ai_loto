@@ -16,6 +16,7 @@ from .evaluation import adjust, validate_train_window, walk_forward
 from .halving import ALLOCATIONS, evaluate_rung, full_evaluation, next_rung, save_rung
 from .mathematics import DOMAINS
 from .models import Hypothesis, Model
+from .multiobjective import select as pareto_select
 from .bayesian import OBSERVATIONS
 from .search_spaces import STRATEGIES, bayesian_cohort, candidate, grid_candidate, space_size
 from .storage import canonical, digest, history, now, validate_history
@@ -81,6 +82,16 @@ def generation_parents(db, version, scope, boundary, beam=False):
     return tuple(Model.deserialize(json.loads(spec)).spec for spec, in rows)
 
 
+def pareto_parents(db, version, scope, boundary):
+    rows = db.execute(
+        "SELECT hypothesis,metrics,seconds FROM trials WHERE version=? AND scope=? AND cursor<? "
+        "AND json_extract(metrics, '$.stage')='walk_forward' ORDER BY cursor DESC LIMIT 64",
+        (version, scope, boundary),
+    )
+    entries = [(json.loads(spec), json.loads(metrics), seconds) for spec, metrics, seconds in rows]
+    return tuple(Model.deserialize(spec).spec for spec, _, _ in pareto_select(entries, 4))
+
+
 def propose_bayesian(db, version, scope, seed, domain, boundary):
     seen = {identifier for identifier, in db.execute(
         "SELECT model_id FROM trials WHERE version=? AND scope=? AND cursor<?",
@@ -116,6 +127,12 @@ def propose_adaptive(db, version, scope, strategy, seed, domain, boundary):
         with db:
             db.execute("INSERT INTO optimizer_cohorts VALUES (?,?,?,?)",
                        (version, scope, boundary, canonical(plan)))
+            if strategy == "mcts" and previous:
+                # Older proposals are needed for deduplication; the cumulative tree is not.
+                db.execute("UPDATE optimizer_cohorts SET payload=? "
+                           "WHERE version=? AND scope=? AND boundary=?",
+                           (canonical({"proposals": previous["proposals"]}), version, scope,
+                            boundary - GENERATION_SIZE))
     created_at = now()
     return [grid_candidate(seed, index, domain, created_at) for index in plan["proposals"]]
 
@@ -218,6 +235,8 @@ def _run(db, seed=0, domain="all", budget=24, minutes=5, workers=1, evolve=False
                 batch = min(batch, theoretical - cursor)
             parents = (generation_parents(db, data_version, scope, boundary, beam=strategy == "beam")
                        if evolve or strategy == "beam" else ())
+            if strategy == "pareto":
+                parents = pareto_parents(db, data_version, scope, boundary)
             if strategy == "bayesian" or strategy in ADAPTIVE_STRATEGIES:
                 if proposal_boundary != boundary:
                     if strategy == "bayesian":

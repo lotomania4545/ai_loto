@@ -4,7 +4,7 @@ from random import Random
 
 from .search_spaces import PARAMETERS, SHAPES, SPATIAL, domains_for, grid_size
 
-ADAPTIVE_STRATEGIES = ("anneal", "differential", "particle", "bandit")
+ADAPTIVE_STRATEGIES = ("anneal", "differential", "particle", "bandit", "mcts")
 
 
 def grid_vector(index, domain):
@@ -107,9 +107,69 @@ def bandit_plan(domain, width, previous, scores, seen, rng):
     return {"arms": stats, "proposals": proposals}
 
 
+def mcts_plan(domain, width, previous, scores, seen, rng):
+    """Batched UCT with random rollout and updates from evaluated leaves."""
+    def path_for(index):
+        family, parameter, shape = grid_vector(index, domain)
+        return family, shape, parameter
+
+    stats = {tuple(path): [count, reward] for path, count, reward in previous["nodes"]} if previous else {}
+    if previous:
+        for index, score in zip(previous["proposals"], scores, strict=True):
+            path = path_for(index)
+            for depth in range(len(path) + 1):
+                node = stats.setdefault(path[:depth], [0, 0.])
+                node[0] += 1
+                node[1] += score / 6
+
+    branches: dict[tuple, set[int]] = {}
+    leaves = {}
+    for index in range(grid_size(domain)):
+        if index in seen:
+            continue
+        path = path_for(index)
+        leaves[path] = index
+        for depth, gene in enumerate(path):
+            branches.setdefault(path[:depth], set()).add(gene)
+
+    reservations: dict[tuple, int] = {}
+    proposals = []
+    for _ in range(min(width, len(leaves))):
+        path = ()
+        rollout = False
+        reservations[path] = reservations.get(path, 0) + 1
+        while path in branches:
+            children = [(*path, gene) for gene in sorted(branches[path])]
+            unvisited = [node for node in children if node not in stats and node not in reservations]
+            if rollout or unvisited:
+                path = rng.choice(children if rollout else unvisited)
+                rollout = True
+            else:
+                total = 1 + stats.get(path, [0, 0.])[0] + reservations[path]
+
+                def uct(node):
+                    count, reward = stats.get(node, [0, 0.])
+                    return (reward / count if count else 0.) + sqrt(
+                        2 * log(total) / (count + reservations.get(node, 0)))
+
+                path = max(children, key=uct)
+            reservations[path] = reservations.get(path, 0) + 1
+
+        proposals.append(leaves[path])
+        for depth in reversed(range(len(path))):
+            parent = path[:depth]
+            branches[parent].remove(path[depth])
+            if branches[parent]:
+                break
+            del branches[parent]
+    return {"nodes": [[list(path), *stats[path]] for path in sorted(stats)], "proposals": proposals}
+
+
 def cohort(strategy, seed, boundary, width, domain, previous, scores, seen):
     """Persist population selection and proposed grid indexes at each boundary."""
     rng = Random(f"{strategy}:{seed}:{boundary}:{domain}")
+    if strategy == "mcts":
+        return mcts_plan(domain, width, previous, scores, seen, rng)
     if strategy == "bandit":
         return bandit_plan(domain, width, previous, scores, seen, rng)
     total = grid_size(domain)

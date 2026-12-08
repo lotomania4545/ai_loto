@@ -14,6 +14,7 @@ from .halving import ALLOCATIONS
 from .ensemble import ENSEMBLE_MODES, TICKET_POLICIES
 from .evaluation import null_distribution
 from .mathematics import DOMAINS
+from .multiobjective import select as pareto_select
 from .nested_validation import NESTED_PROTOCOL, NESTED_STRATEGIES, nested_validation
 from .prediction import line_notify, predict, settle
 from .search_spaces import STRATEGIES, space_size
@@ -98,7 +99,7 @@ def parser():
     control.add_argument("--evolve", action="store_true")
     control.add_argument("--strategy", choices=STRATEGIES, default="coverage")
     control.add_argument("--allocation", choices=ALLOCATIONS, default="fixed")
-    add("models", ("rank", "champion"))
+    add("models", ("rank", "champion", "pareto"))
     forecast = commands.add_parser("predict")
     forecast.add_argument("--deadline", default=os.getenv("EVO_PREDICTION_DEADLINE"))
     forecast.add_argument("--tickets", type=int, default=5)
@@ -264,6 +265,10 @@ def dispatch(db, args):
         case ("experiment", "negative-control"):
             return negative_control(db, args.budget, args.replicates, args.seed, args.evolve, args.strategy,
                                     args.allocation)
+        case ("models", "pareto"):
+            shortlist = research.ranking(db, version(db), 128)
+            return {"shortlist_size": len(shortlist),
+                    "front": pareto_select(shortlist, len(shortlist), first_front_only=True)}
         case ("models", "rank"):
             return {"ranking": research.ranking(db, version(db))}
         case ("evaluate", "nested"):

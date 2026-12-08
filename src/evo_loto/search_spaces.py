@@ -9,7 +9,8 @@ from .tree_learning import TREE_LEARNERS
 from .mathematics import DOMAINS, LAYOUTS
 from .models import BINARY, Hypothesis, generate
 
-STRATEGIES = ("coverage", "grid", "random", "beam", "bayesian", "ml", "tree", "anneal", "differential", "particle", "bandit")
+STRATEGIES = ("coverage", "grid", "random", "beam", "bayesian", "ml", "tree", "anneal",
+              "differential", "particle", "bandit", "mcts", "pareto")
 WINDOWS = (8, 26, 104)
 LAGS = (1, 2, 4)
 FORMULAS = ("x", ("sub", 0, "x"))
@@ -35,7 +36,7 @@ def space_size(strategy, domain):
         if domain not in ("all", "frequency"):
             raise ValueError("ml and tree use the frequency and gap feature family")
         return len(TREE_PARAMETERS if strategy == "tree" else LEARNER_PARAMETERS)
-    return grid_size(domain) if strategy in ("grid", "bayesian", "anneal", "differential", "particle", "bandit") else None
+    return grid_size(domain) if strategy in ("grid", "bayesian", "anneal", "differential", "particle", "bandit", "mcts") else None
 
 
 def grid_candidate(seed, index, domain, created_at):
@@ -80,7 +81,7 @@ def candidate(strategy, seed, index, domain, parents, created_at):
         return grid_candidate(seed, index, domain, created_at)
     if strategy in ("ml", "tree"):
         return ml_candidate(index, created_at, tree_only=strategy == "tree")
-    if strategy == "beam":
+    if strategy in ("beam", "pareto"):
         return beam_candidate(seed, index, domain, parents, created_at)
     if strategy == "random":
         rng = Random(f"random:{seed}:{index}:{domain}")

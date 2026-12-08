@@ -454,3 +454,13 @@ CLI の予測では **--ensemble-members**、GitHub Actions の予測では **EV
 **particle** は各粒子の速度と自己最良点、群全体の最良点から有限グリッド上の次の位置を提案します。**bandit** は数学分野を腕とし、初期評価の平均一致数と評価回数を使って上側信頼限界を計算します。未評価の分野を試しながら有望な分野に候補を配分します。複数分野への配分を比較するには **--domain all** を使います。
 
 両方式は8候補ごとに状態を保存し、同じ設定で再開できます。手動 Actions では **search_strategy** から選択できます。
+
+### モンテカルロ木探索と多目的選抜
+
+    python -m src.evo_loto.cli research run --strategy mcts --budget 24
+    python -m src.evo_loto.cli research run --strategy pareto --budget 24
+    python -m src.evo_loto.cli models pareto
+
+**mcts** は数学分野、格子配置、パラメータの順に分岐する木を探索します。未訪問の枝から候補を抽出し、評価結果を祖先へ戻して次の候補選択に使います。**pareto** は平均一致数、5個以上の一致率、期間別の安定性、複雑度、推定コストを別々に比較します。互いに優劣が決まらない候補の中から、評価指標の分布が広がるように次世代の親を選びます。
+
+どちらも手動 Actions の **search_strategy** で選択できます。**models pareto** は現データ版の通常順位上位128件までを対象に、パレート前線を表示します。

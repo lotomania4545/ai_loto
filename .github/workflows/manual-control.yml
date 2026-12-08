@@ -11,7 +11,7 @@ on:
         default: all
       search_strategy:
         type: choice
-        options: [coverage, grid, random, beam, bayesian, ml, tree, anneal, differential, particle, bandit, coverage-halving, grid-halving, random-halving, beam-halving, bayesian-halving, ml-halving, tree-halving, anneal-halving, differential-halving, particle-halving, bandit-halving]
+        options: [coverage, grid, random, beam, bayesian, ml, tree, anneal, differential, particle, bandit, mcts, pareto, coverage-halving, grid-halving, random-halving, beam-halving, bayesian-halving, ml-halving, tree-halving, anneal-halving, differential-halving, particle-halving, bandit-halving, mcts-halving, pareto-halving]
         default: coverage
       search_budget:
         type: number
@@ -52,7 +52,9 @@ jobs:
             startsWith(inputs.search_strategy, 'anneal') && 'anneal' ||
             startsWith(inputs.search_strategy, 'differential') && 'differential' ||
             startsWith(inputs.search_strategy, 'particle') && 'particle' ||
-            startsWith(inputs.search_strategy, 'bandit') && 'bandit' || 'coverage' }}
+            startsWith(inputs.search_strategy, 'bandit') && 'bandit' ||
+            startsWith(inputs.search_strategy, 'mcts') && 'mcts' ||
+            startsWith(inputs.search_strategy, 'pareto') && 'pareto' || 'coverage' }}
       evaluation_allocation: ${{ endsWith(inputs.search_strategy, '-halving') && 'halving' || 'fixed' }}
       search_budget: ${{ inputs.search_budget }}
       max_runtime_minutes: ${{ inputs.max_runtime_minutes }}
