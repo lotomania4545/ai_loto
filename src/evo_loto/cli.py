@@ -143,13 +143,19 @@ def report(db, output):
             f"- 研究計算時間 {summary['worker_seconds']:.2f}秒",
             "- 理論候補数は未算定"]
     latest_import = db.execute(
-        "SELECT inserted, rejected FROM imports ORDER BY id DESC LIMIT 1").fetchone()
+        "SELECT inserted, rejected, rounds FROM imports "
+        "LEFT JOIN import_feed_omissions ON imports.id=import_feed_omissions.import_id "
+        "ORDER BY imports.id DESC LIMIT 1").fetchone()
     gaps = validate_history(history(db))
     if latest_import or gaps:
         quality = ["", "## 抽選データ品質", ""]
         if latest_import:
-            inserted, rejected = latest_import
+            inserted, rejected, omitted = latest_import
             quality.append(f"- 最新の取り込み。追加 {inserted}件、拒否 {rejected}件。")
+            if omitted:
+                rounds = json.loads(omitted)
+                example = "、".join(f"第{number}回" for number in rounds[:10])
+                quality.append(f"- 配信元に見つからない保存済みの抽選 {len(rounds)}件（{example}）。")
         quality.append(f"- 回番号または日付の連続性異常 {len(gaps)}件。")
         if gaps:
             quality.extend(f"- 第{previous}回 → 第{following}回。" for previous, following in gaps[:10])
@@ -275,7 +281,7 @@ def dispatch(db, args):
             result["discontinuities"] = validate_history(history(db))
             result["settled"] = 0
             result["comparisons"] = []
-            if not (result["rejected"] or result["discontinuities"]):
+            if not (result["rejected"] or result["discontinuities"] or result.get("missing_from_reference")):
                 result["settled"] = settle(db)
                 result["comparisons"] = resolve_ready(db)
             return result
@@ -369,7 +375,7 @@ def main():
                 result = dispatch(db, args)
         print(json.dumps(result, ensure_ascii=False, allow_nan=False))
         return int(bool(result.get("discontinuities") or result.get("rejected")
-                        or result.get("integrity", "ok") != "ok"))
+                        or result.get("missing_from_reference") or result.get("integrity", "ok") != "ok"))
     except (ValueError, OSError, sqlite3.Error) as error:
         print(json.dumps({"error": str(error)}, ensure_ascii=False), file=sys.stderr)
         return 2

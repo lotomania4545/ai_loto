@@ -116,3 +116,34 @@ def test_default_hub_audit_flags_rounds_missing_on_either_side(monkeypatch, tmp_
         assert json.loads(capsys.readouterr().out)["missing_from_database"] == [3]
         load.assert_called_with(LOTTO_DATA_HUB)
     assert database.read_bytes() == original
+
+
+def test_truncated_hub_update_holds_evaluation_until_feed_recovers(tmp_path, monkeypatch, capsys):
+    from src.evo_loto import cli
+
+    database = tmp_path / "state.sqlite3"
+    output = tmp_path / "report.md"
+    records = [record(), record(2, "2000-10-12")]
+    with closing(connect(database)) as db:
+        with patch("src.evo_loto.storage.read_source", return_value=json.dumps(records)):
+            ingest(db, "lotto-data-hub")
+    calls = []
+    monkeypatch.setattr(cli, "settle", lambda db: calls.append("settled") or 0)
+    monkeypatch.setattr(cli, "resolve_ready", lambda db: calls.append("resolved") or [])
+    monkeypatch.setattr("sys.argv", ["evo-loto", "--db", str(database), "data", "update",
+                                    "--source", "lotto-data-hub"])
+    with patch("src.evo_loto.storage.read_source", return_value=json.dumps(records[:1])) as load:
+        assert cli.main() == 1
+        assert load.call_count == 1
+        assert json.loads(capsys.readouterr().out)["missing_from_reference"] == [2]
+    assert calls == []
+    with closing(connect(database)) as db:
+        assert [row[0] for row in history(db)] == [1, 2]
+        cli.report(db, output)
+    assert "配信元に見つからない保存済みの抽選 1件（第2回）" in output.read_text()
+    with patch("src.evo_loto.storage.read_source", return_value=json.dumps(records)):
+        assert cli.main() == 0
+    assert calls == ["settled", "resolved"]
+    with closing(connect(database)) as db:
+        cli.report(db, output)
+    assert "配信元に見つからない" not in output.read_text()

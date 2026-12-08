@@ -40,6 +40,8 @@ def connect(path):
         CREATE TABLE IF NOT EXISTS imports (
             id INTEGER PRIMARY KEY, source TEXT, version TEXT, created_at TEXT,
             inserted INTEGER, rejected INTEGER);
+        CREATE TABLE IF NOT EXISTS import_feed_omissions (
+            import_id INTEGER PRIMARY KEY REFERENCES imports(id), rounds TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS quarantine (
             checksum TEXT PRIMARY KEY, source TEXT, payload TEXT, reason TEXT);
         CREATE TABLE IF NOT EXISTS trials (
@@ -261,9 +263,19 @@ def ingest(db, source, verification=None):
                 db.execute("INSERT OR IGNORE INTO quarantine VALUES (?,?,?,?)",
                            (digest([source, payload]), source, payload, str(exc)))
         current = version(db)
-        db.execute("INSERT INTO imports(source,version,created_at,inserted,rejected) VALUES (?,?,?,?,?)",
-                   (source, current, now(), inserted, rejected))
-    return {"inserted": inserted, "rejected": rejected, "version": current}
+        imported = db.execute(
+            "INSERT INTO imports(source,version,created_at,inserted,rejected) VALUES (?,?,?,?,?)",
+            (source, current, now(), inserted, rejected))
+        omitted = []
+        if source == LOTTO_DATA_HUB:
+            latest_supplied = max(int(row["round"]) for row in supplied)
+            omitted = [number for number, in db.execute(
+                "SELECT round FROM draws WHERE round>? ORDER BY round", (latest_supplied,))]
+            if omitted:
+                db.execute("INSERT INTO import_feed_omissions VALUES (?,?)",
+                           (imported.lastrowid, canonical(omitted)))
+    return {"inserted": inserted, "rejected": rejected, "version": current,
+            "missing_from_reference": omitted}
 
 
 def validate_history(draws):
