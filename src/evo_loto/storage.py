@@ -178,27 +178,50 @@ def hub_rows(content):
     return rows
 
 
-def ingest(db, source, verification=None):
+def source_rows(location):
     required = {"round", "date", "bonus", *(f"n{i}" for i in range(1, 7))}
+    content = read_source(location)
+    if location == LOTTO_DATA_HUB:
+        return hub_rows(content)
+    reader = csv.DictReader(io.StringIO(content))
+    fields = reader.fieldnames or []
+    if not required.issubset(fields) or len(fields) != len(set(fields)):
+        raise ValueError("CSV header must include round,date,n1..n6,bonus")
+    return list(reader)
 
-    def rows(location):
-        content = read_source(location)
-        if location == LOTTO_DATA_HUB:
-            return hub_rows(content)
-        reader = csv.DictReader(io.StringIO(content))
-        fields = reader.fieldnames or []
-        if not required.issubset(fields) or len(fields) != len(set(fields)):
-            raise ValueError("CSV header must include round,date,n1..n6,bonus")
-        return list(reader)
 
+def audit_draws(db, source):
+    stored = {number: (day, tuple(sorted(numbers)), bonus)
+              for number, day, numbers, bonus, _ in history(db)}
+    reference: dict[int, tuple] = {}
+    for row in source_rows(source):
+        if None in row:
+            raise ValueError("unexpected extra CSV column")
+        number, day, numbers, bonus, _ = normalize(row)
+        record = (day, tuple(sorted(numbers)), bonus)
+        if number in reference and reference[number] != record:
+            raise ValueError("conflicting verification rows")
+        reference[number] = record
+    if not reference:
+        raise ValueError("verification source contains no draws")
+    missing = sorted(reference.keys() - stored.keys())
+    mismatches = sorted(number for number in reference.keys() & stored.keys()
+                        if reference[number] != stored[number])
+    return {"reference_draws": len(reference), "matched": len(reference) - len(missing) - len(mismatches),
+            "first_round": min(reference), "last_round": max(reference),
+            "missing_from_database": missing, "mismatches": mismatches,
+            "rejected": len(missing) + len(mismatches)}
+
+
+def ingest(db, source, verification=None):
     if source == "lotto-data-hub":
         source = LOTTO_DATA_HUB
     if verification == "lotto-data-hub":
         verification = LOTTO_DATA_HUB
-    supplied = rows(source)
+    supplied = source_rows(source)
     reference: dict[int, tuple] = {}
     if verification:
-        for row in rows(verification):
+        for row in source_rows(verification):
             record = normalize(row)
             if record[0] in reference and reference[record[0]] != record:
                 raise ValueError("conflicting verification rows")

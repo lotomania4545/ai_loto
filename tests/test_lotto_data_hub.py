@@ -69,3 +69,28 @@ def test_data_update_uses_hub_by_default(monkeypatch):
     monkeypatch.setenv("EVO_DATA_SOURCE", "new.csv")
     assert parser().parse_args(["data", "update"]).source == "new.csv"
     assert parser().parse_args(["data", "update", "--source", "explicit.csv"]).source == "explicit.csv"
+
+
+def test_partial_reference_audit_preserves_database_and_flags_differences(tmp_path):
+    import json
+    import subprocess
+    import sys
+
+    database = tmp_path / "state.sqlite3"
+    reference = tmp_path / "reference.csv"
+    header = "round,date,n1,n2,n3,n4,n5,n6,bonus\n"
+    reference.write_text(header + "1,2000-10-05,1,2,3,4,5,6,7\n2,2000-10-12,1,2,3,4,5,6,7\n")
+    with closing(connect(database)) as db:
+        ingest(db, str(reference))
+    original = database.read_bytes()
+    reference.write_text(header + "2,2000-10-12,1,2,3,4,5,6,8\n3,2000-10-19,1,2,3,4,5,6,7\n")
+    command = [sys.executable, "-m", "src.evo_loto.cli", "--db", str(database),
+               "data", "audit", "--reference", str(reference)]
+    result = subprocess.run(command, capture_output=True, check=False)
+    assert result.returncode == 1, result.stderr
+    assert json.loads(result.stdout)["mismatches"] == [2]
+    assert json.loads(result.stdout)["missing_from_database"] == [3]
+    reference.write_text(header + "2,2000-10-12,6,5,4,3,2,1,7\n")
+    result = subprocess.run(command, capture_output=True, check=True)
+    assert json.loads(result.stdout)["matched"] == 1
+    assert database.read_bytes() == original

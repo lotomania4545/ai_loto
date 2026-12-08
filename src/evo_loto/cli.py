@@ -21,7 +21,7 @@ from .parquet_export import MAX_ROWS, export_evaluations
 from .preregistered import comparisons, register, resolve, resolve_ready
 from .prediction import line_notify, predict, settle
 from .search_spaces import STRATEGIES, space_size
-from .storage import backup, connect, history, ingest, validate_history, version
+from .storage import audit_draws, backup, connect, history, ingest, validate_history, version
 
 
 @contextmanager
@@ -54,12 +54,13 @@ def parser():
         nested = commands.add_parser(group).add_subparsers(dest="action", required=True)
         return {action: nested.add_parser(action) for action in actions}
 
-    data = add("data", ("update", "validate"))
+    data = add("data", ("update", "validate", "audit"))
     data["update"].add_argument(
         "--source", default=os.getenv("EVO_DATA_SOURCE") or os.getenv("EVO_CSV_SOURCE") or "lotto-data-hub",
         help="data source (default: lotto-data-hub). Accepts a local or HTTPS CSV.",
     )
     data["update"].add_argument("--verify", default=os.getenv("EVO_VERIFY_SOURCE"))
+    data["audit"].add_argument("--reference", required=True, help="Local or HTTPS verification CSV")
     methods = add("research", ("plan", "run", "resume", "status", "benchmark"))
     methods["benchmark"].add_argument("--seed", type=int, default=0)
     methods["plan"].add_argument("--domain", choices=("all", *DOMAINS), default="all")
@@ -355,7 +356,11 @@ def main():
         if (args.group == "system" and args.action == "backup"
                 and not Path(args.db).is_file()):
             raise ValueError("backup requires an existing on-disk SQLite database")
-        if args.group == "export":
+        if args.group == "data" and args.action == "audit":
+            uri = Path(args.db).resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True)) as db:
+                result = audit_draws(db, args.reference)
+        elif args.group == "export":
             result = export_evaluations(Path(args.db), args.output,
                                         data_version=args.data_version, max_rows=args.max_rows)
         else:
