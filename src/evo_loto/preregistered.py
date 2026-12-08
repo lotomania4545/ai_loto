@@ -69,3 +69,27 @@ def resolve(db, identifier):
         db.execute("INSERT OR IGNORE INTO research_experiments VALUES (?,?,?,?)",
                    (result_id, now(), RESULT, canonical(result)))
     return result
+
+
+def comparisons(db):
+    rows = db.execute(
+        "SELECT id, payload FROM research_experiments WHERE protocol=? ORDER BY created_at DESC, id",
+        (PLAN,))
+    for identifier, payload in rows:
+        saved = db.execute("SELECT payload FROM research_experiments WHERE id=?",
+                           (digest([RESULT, identifier]),)).fetchone()
+        yield identifier, json.loads(payload), json.loads(saved[0]) if saved else None
+
+
+def resolve_ready(db):
+    latest = db.execute("SELECT MAX(round) FROM draws").fetchone()[0] or 0
+    results = []
+    for identifier, plan, saved in comparisons(db):
+        if saved or latest < plan["end_round"] + 16:
+            continue
+        try:
+            result = resolve(db, identifier)
+        except ValueError as error:
+            result = {"plan_id": identifier, "status": "blocked", "reason": str(error)}
+        results.append(result)
+    return results

@@ -17,7 +17,7 @@ from .mathematics import DOMAINS
 from .multiobjective import select as pareto_select
 from .nested_validation import NESTED_PROTOCOL, NESTED_STRATEGIES, nested_validation
 from .parquet_export import MAX_ROWS, export_evaluations
-from .preregistered import register, resolve
+from .preregistered import comparisons, register, resolve, resolve_ready
 from .prediction import line_notify, predict, settle
 from .search_spaces import STRATEGIES, space_size
 from .storage import backup, connect, history, ingest, validate_history, version
@@ -222,6 +222,18 @@ def report(db, output):
         rows.extend(["", "## ネストした時系列評価", "",
                      f"- 外側評価 {nested['outer_draws']}回、学習窓 {str(window) + '回' if window else '拡張'}。",
                      f"- 平均一致 {nested['mean']:.3f}、無作為対照 {nested['baseline_mean']:.3f}。"])
+    for index, (_, plan, result) in enumerate(comparisons(db)):
+        if index == 0:
+            rows.extend(["", "## 事前登録した探索方式の比較", ""])
+        first, end = plan["first_round"], plan["end_round"]
+        left, right = plan["strategies"]
+        label = f"- 第{first}〜{end}回、{left} / {right}"
+        if result:
+            first_eval, second_eval = result["evaluations"]
+            rows.append(f"{label}。平均一致 {first_eval['mean']:.3f} / {second_eval['mean']:.3f}、"
+                        f"差 {result['mean_difference']:+.3f}。")
+        else:
+            rows.append(f"{label}。未確定。評価開始可能回は第{end + 16}回。")
     experiments = db.execute("SELECT payload FROM research_experiments WHERE protocol=? "
                              "ORDER BY created_at DESC LIMIT 1", (CONTROL_PROTOCOL,))
     latest = experiments.fetchone()
@@ -243,6 +255,8 @@ def dispatch(db, args):
         case ("data", "update"):
             result = ingest(db, args.source, args.verify)
             result["settled"] = settle(db)
+            if not (result.get("rejected") or result.get("discontinuities")):
+                result["comparisons"] = resolve_ready(db)
             return result
         case ("data", "validate"):
             draws = history(db)

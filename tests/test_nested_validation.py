@@ -106,10 +106,10 @@ def test_explicit_end_round_excludes_later_outcomes_and_preserves_reserve():
         assert nested_validation(db, **options) == result
 
 
-def test_preregistered_comparison_requires_future_draws_and_resolves_once(monkeypatch):
+def test_preregistered_comparison_requires_future_draws_and_resolves_once(monkeypatch, tmp_path):
     import sqlite3
 
-    from src.evo_loto import preregistered
+    from src.evo_loto import cli, preregistered
 
     monkeypatch.setattr(preregistered, "now", lambda: "2026-01-01T00:00:00+00:00")
     with closing(connect(":memory:")) as db:
@@ -125,7 +125,15 @@ def test_preregistered_comparison_requires_future_draws_and_resolves_once(monkey
         assert preregistered.resolve(db, plan["id"])["earliest_resolution_round"] == 96
         db.execute("DELETE FROM draws")
         load_draws(db, date(2026, 2, 2), count=96)
-        result = preregistered.resolve(db, plan["id"])
+        output = tmp_path / "weekly.md"
+        cli.report(db, output)
+        assert "未確定" in output.read_text()
+        monkeypatch.setattr(cli, "ingest", lambda *_: {})
+        args = cli.parser().parse_args(["data", "update"])
+        result, = cli.dispatch(db, args)["comparisons"]
+        assert cli.dispatch(db, args)["comparisons"] == []
+        cli.report(db, output)
+        assert "第65〜80回、random / coverage。平均一致" in output.read_text()
         assert result["status"] == "resolved"
         assert result["first_round"] == 65
         assert result["end_round"] == 80

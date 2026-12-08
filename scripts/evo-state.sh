@@ -76,6 +76,10 @@ case "$EVO_ACTION" in
     "${cli[@]}" predict "${extra[@]}"
     ;;
   nested-merge) python -m src.evo_loto.distributed --db "$EVO_DB" merge "$EVO_PACKETS"/fold-{0,1}.json ;;
+  register-comparison)
+    "${cli[@]}" evaluate register-comparison --first-round "${EVO_FIRST_ROUND:?}" \
+      --strategy "${EVO_COMPARISON_STRATEGY:?}" --comparator "${EVO_COMPARATOR:?}"
+    ;;
   report) ;;
   doctor) "${cli[@]}" system doctor ;;
   *) exit 2 ;;

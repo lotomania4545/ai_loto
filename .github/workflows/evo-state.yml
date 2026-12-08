@@ -32,6 +32,15 @@ on:
       deadline:
         type: string
         default: ''
+      first_round:
+        type: string
+        default: ''
+      comparison_strategy:
+        type: string
+        default: random
+      comparator:
+        type: string
+        default: coverage
 permissions:
   contents: write
 concurrency:
@@ -49,6 +58,9 @@ jobs:
           python-version: '3.12'
       - name: Run and persist state
         env:
+          EVO_FIRST_ROUND: ${{ inputs.first_round }}
+          EVO_COMPARISON_STRATEGY: ${{ inputs.comparison_strategy }}
+          EVO_COMPARATOR: ${{ inputs.comparator }}
           EVO_ACTION: ${{ inputs.action }}
           EVO_ALLOCATION: ${{ inputs.evaluation_allocation }}
           EVO_STRATEGY: ${{ inputs.search_strategy }}
