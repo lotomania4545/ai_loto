@@ -16,7 +16,9 @@ NESTED_STRATEGIES = ("coverage", "grid", "random")
 WALK_V5_DOMAINS = ("frequency", "recency", "gap", "trend", "number_theory", "sequence", "lattice",
                    "geometry", "multidimensional", "graph", "signal", "nonlinear", "transition",
                    "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle")
-CATALOGS = {"walk-v5": WALK_V5_DOMAINS, PROTOCOL: DOMAINS}
+CATALOGS = {"walk-v5": WALK_V5_DOMAINS,
+            "walk-v6": (*WALK_V5_DOMAINS, "gap_survival", "haar_detail"),
+            PROTOCOL: DOMAINS}
 
 
 def prepare_nested(db, *, seed=0, domain="all", strategy="grid", candidates=8, folds=4,

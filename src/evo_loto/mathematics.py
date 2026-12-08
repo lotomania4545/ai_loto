@@ -10,7 +10,7 @@ LAYOUTS = ("row", "column", "reverse", "snake", "zigzag", "spiral", "rotate", "m
            "diagonal", "prime", "modulo", "sequence", "bit", "permutation")
 DOMAINS = ("frequency", "recency", "gap", "trend", "number_theory", "sequence", "lattice",
            "geometry", "multidimensional", "graph", "signal", "nonlinear",
-           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle", "gap_survival", "haar_detail")
+           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle", "gap_survival", "haar_detail", "pagerank")
 
 
 def lattice(width, layout="row", seed=0):
@@ -61,6 +61,8 @@ def features(domain, history, window, lag, width, layout, seed):
         return [0.] * 43
     last = recent[-1]
     counts = Counter(n for draw in recent for n in draw)
+    if domain == "pagerank":
+        return pagerank_scores(recent)
     if domain == "gap_survival":
         return gap_survival_scores(recent)
     if domain == "haar_detail":
@@ -165,4 +167,32 @@ def gap_survival_scores(recent):
         at_risk = sum(gap > age for gap in gaps)
         events = sum(gap == age + 1 for gap in gaps)
         scores.append((events + 6 / 43) / (at_risk + 1))
+    return scores
+
+
+
+def pagerank_scores(recent):
+    """Personalized PageRank on the weighted main-number co-occurrence graph."""
+    neighbors: list[Counter[int]] = [Counter() for _ in UNIVERSE]
+    for draw in recent:
+        for a, b in combinations(sorted(draw), 2):
+            neighbors[a - 1][b - 1] += 1
+            neighbors[b - 1][a - 1] += 1
+    transitions = []
+    for edges in neighbors:
+        total = edges.total()
+        transitions.append([(target, weight / total) for target, weight in edges.items()])
+    last = set(recent[-1])
+    restart = [1 / len(last) if n in last else 0. for n in UNIVERSE]
+    scores = restart
+    damping = 0.85
+    for _ in range(64):
+        dangling = sum(score for score, edges in zip(scores, transitions, strict=True) if not edges)
+        next_scores = [(1 - damping + damping * dangling) * weight for weight in restart]
+        for score, outgoing in zip(scores, transitions, strict=True):
+            for target, weight in outgoing:
+                next_scores[target] += damping * score * weight
+        if sum(abs(a - b) for a, b in zip(scores, next_scores, strict=True)) < 1e-10:
+            return next_scores
+        scores = next_scores
     return scores
