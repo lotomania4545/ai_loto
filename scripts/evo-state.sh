@@ -85,6 +85,7 @@ case "$EVO_ACTION" in
     printf '%s\n' "$forecast"
     ;;
   nested-merge) python -m src.evo_loto.distributed --db "$EVO_DB" merge "$EVO_PACKETS"/fold-{0,1}.json ;;
+  grid-merge) python -m src.evo_loto.distributed_grid --db "$EVO_DB" merge "$EVO_PACKETS"/grid-{0,1}.json ;;
   register-comparison)
     "${cli[@]}" evaluate register-comparison --first-round "${EVO_FIRST_ROUND:?}" \
       --strategy "${EVO_COMPARISON_STRATEGY:?}" --comparator "${EVO_COMPARATOR:?}"

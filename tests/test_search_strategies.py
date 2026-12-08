@@ -69,3 +69,21 @@ def test_control_replays_the_requested_search_strategy():
         assert result["strategy"] == "grid"
         assert result["candidates_per_search"] == 2
         assert len(result["null_max_fitness"]) == 2
+
+
+def test_distributed_grid_matches_serial_and_merges_once():
+    from src.evo_loto.distributed_grid import BATCH, merge, worker
+
+    with closing(connect(":memory:")) as distributed, closing(connect(":memory:")) as serial:
+        for db in (distributed, serial):
+            load_draws(db, date(2026, 1, 1))
+        first, second = (worker(distributed, shard) for shard in range(2))
+        with pytest.raises(ValueError, match="both grid shards"):
+            merge(distributed, [first])
+        assert distributed.execute("SELECT COUNT(*) FROM trials").fetchone() == (0,)
+        assert merge(distributed, [second, first]) == {"inserted": BATCH, "cursor": BATCH}
+        assert merge(distributed, [first, second]) == {"inserted": 0, "cursor": BATCH}
+        assert worker(distributed, 0)["body"]["start"] == BATCH
+        run(serial, strategy="grid", budget=BATCH)
+        query = "SELECT cursor, model_id, metrics FROM trials ORDER BY cursor"
+        assert distributed.execute(query).fetchall() == serial.execute(query).fetchall()
