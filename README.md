@@ -464,3 +464,12 @@ CLI の予測では **--ensemble-members**、GitHub Actions の予測では **EV
 **mcts** は数学分野、格子配置、パラメータの順に分岐する木を探索します。未訪問の枝から候補を抽出し、評価結果を祖先へ戻して次の候補選択に使います。**pareto** は平均一致数、5個以上の一致率、期間別の安定性、複雑度、推定コストを別々に比較します。互いに優劣が決まらない候補の中から、評価指標の分布が広がるように次世代の親を選びます。
 
 どちらも手動 Actions の **search_strategy** で選択できます。**models pareto** は現データ版の通常順位上位128件までを対象に、パレート前線を表示します。
+
+### 詳細評価の Parquet 出力
+
+    python -m pip install pyarrow==23.0.1
+    python -m src.evo_loto.cli --db evo-loto.sqlite3 export parquet --output evaluations.parquet
+
+候補評価と Successive Halving の各追加評価を同じ表に出力します。評価回、平均一致数、適応度、作業時間は型付き列で、仮説と詳細指標は JSON 列で保存します。候補の識別子はデータ版・探索設定・カーソル・段階の組です。**--data-version** で対象を絞れます。ログで件数とファイルサイズを確認できます。上限は10万行、64 MiBです。
+
+GitHub での出力は、既定ブランチで **ENABLE_EVO_ARTIFACTS=true** を設定した場合に **EVO-Loto export evaluations** から手動実行できます。既存の **evo-state** が必要です。成果物の保存期間は7日です。通常の予測・研究CLIに PyArrow は不要です。

@@ -16,6 +16,7 @@ from .evaluation import null_distribution
 from .mathematics import DOMAINS
 from .multiobjective import select as pareto_select
 from .nested_validation import NESTED_PROTOCOL, NESTED_STRATEGIES, nested_validation
+from .parquet_export import MAX_ROWS, export_evaluations
 from .prediction import line_notify, predict, settle
 from .search_spaces import STRATEGIES, space_size
 from .storage import backup, connect, history, ingest, validate_history, version
@@ -115,6 +116,10 @@ def parser():
     for command in add("report", ("daily", "weekly")).values():
         command.add_argument("--output", type=Path, required=True)
     add("system", ("doctor", "backup"))["backup"].add_argument("--output", type=Path, required=True)
+    parquet = add("export", ("parquet",))["parquet"]
+    parquet.add_argument("--output", type=Path, required=True)
+    parquet.add_argument("--data-version")
+    parquet.add_argument("--max-rows", type=int, default=MAX_ROWS)
     return root
 
 
@@ -306,8 +311,12 @@ def main():
         if (args.group == "system" and args.action == "backup"
                 and not Path(args.db).is_file()):
             raise ValueError("backup requires an existing on-disk SQLite database")
-        with closing(connect(args.db)) as db:
-            result = dispatch(db, args)
+        if args.group == "export":
+            result = export_evaluations(Path(args.db), args.output,
+                                        data_version=args.data_version, max_rows=args.max_rows)
+        else:
+            with closing(connect(args.db)) as db:
+                result = dispatch(db, args)
         print(json.dumps(result, ensure_ascii=False, allow_nan=False))
         return int(bool(result.get("discontinuities") or result.get("rejected")
                         or result.get("integrity", "ok") != "ok"))

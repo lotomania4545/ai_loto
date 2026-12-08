@@ -156,3 +156,6 @@ dmypy.json
 *.sqlite3-shm
 *.sqlite3-wal
 *.sqlite3.research.lock
+
+# Optional evaluation exports
+*.parquet
