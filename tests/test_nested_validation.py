@@ -70,3 +70,24 @@ def test_holdout_rolling_window_is_frozen_for_all_comparators():
         assert metrics["single_model"]["metrics"]["train_window"] == 20
         assert metrics["rank_ensemble"]["train_window"] == 20
         assert metrics["same_mode_rank_tickets"]["train_window"] == 20
+
+
+def test_distributed_nested_matches_serial_and_rejects_incomplete_or_stale_results():
+    from src.evo_loto.distributed import merge, worker
+
+    with closing(connect(":memory:")) as db:
+        load_draws(db, date(2026, 1, 1), count=80)
+        first, second = (worker(db, i) for i in range(2))
+        with pytest.raises(ValueError, match="missing"):
+            merge(db, [first])
+        with pytest.raises(ValueError, match="checksum"):
+            merge(db, [first, {**second, "checksum": ""}])
+        assert db.execute("SELECT COUNT(*) FROM research_experiments").fetchone() == (0,)
+        expected = nested_validation(db, folds=2)
+        db.execute("DELETE FROM research_experiments")
+        assert merge(db, [second, first, first]) == expected
+        assert worker(db, 0) == first
+        assert merge(db, [first, second]) == expected
+        db.execute("UPDATE draws SET numbers=? WHERE round=48", (canonical([1, 2, 3, 4, 5, 6]),))
+        with pytest.raises(ValueError, match="identity"):
+            merge(db, [first, second])

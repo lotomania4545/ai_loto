@@ -13,7 +13,7 @@ NESTED_PROTOCOL = "nested-walk-forward-v1"
 NESTED_STRATEGIES = ("coverage", "grid", "random")
 
 
-def nested_validation(db, *, seed=0, domain="all", strategy="grid", candidates=8, folds=4,
+def prepare_nested(db, *, seed=0, domain="all", strategy="grid", candidates=8, folds=4,
                       inner_rounds=16, outer_rounds=8, train_window=None):
     validate_train_window(train_window)
     if (not 0 <= seed < 2**32 or domain not in (*DOMAINS, "all") or strategy not in NESTED_STRATEGIES
@@ -34,31 +34,41 @@ def nested_validation(db, *, seed=0, domain="all", strategy="grid", candidates=8
                 "folds": folds, "inner_rounds": inner_rounds, "outer_rounds": outer_rounds,
                 "train_window": train_window}
     identifier = digest([NESTED_PROTOCOL, PROTOCOL, data_version, settings])
-    cached = db.execute("SELECT payload FROM research_experiments WHERE id=?", (identifier,)).fetchone()
-    if cached:
-        return json.loads(cached[0])
+    return draws, settings, identifier, data_version
 
-    # The candidate pool is defined without access to any of the outcomes.
-    specs = [candidate(strategy, seed, index, domain, (), "") for index in range(candidates)]
-    splits = []
-    for fold in range(folds):
-        start = boundary + fold * outer_rounds
-        stop = start + outer_rounds
-        inner_start = start - inner_rounds
-        available = draws[:start]
-        measured = [
-            (spec, walk_forward(Model(spec), available, inner_start, start, seed + fold,
-                                replicates=19, calibration=False, train_window=train_window))
-            for spec in specs
-        ]
-        winner, selection = min(measured, key=lambda item: (-item[1]["mean"], item[0].hypothesis_id))
-        metrics = walk_forward(Model(winner), draws[:stop], start, stop, seed + fold,
-                               train_window=train_window)
-        splits.append({"fold": fold + 1, "selection_start_round": selection["start_round"],
-                       "selection_end_round": selection["end_round"],
-                       "selection_mean": selection["mean"], "hypothesis_id": winner.hypothesis_id,
-                       "outer": metrics})
 
+def evaluate_fold(draws, settings, fold):
+    folds = settings["folds"]
+    if type(fold) is not int or not 0 <= fold < folds:
+        raise ValueError("invalid fold index")
+    seed = settings["seed"]
+    outer_rounds = settings["outer_rounds"]
+    inner_rounds = settings["inner_rounds"]
+    train_window = settings["train_window"]
+    boundary = len(draws) - folds * outer_rounds
+    specs = [candidate(settings["strategy"], seed, index, settings["domain"], (), "")
+             for index in range(settings["candidates"])]
+    start = boundary + fold * outer_rounds
+    stop = start + outer_rounds
+    inner_start = start - inner_rounds
+    available = draws[:start]
+    measured = [
+        (spec, walk_forward(Model(spec), available, inner_start, start, seed + fold,
+                            replicates=19, calibration=False, train_window=train_window))
+        for spec in specs
+    ]
+    winner, selection = min(measured, key=lambda item: (-item[1]["mean"], item[0].hypothesis_id))
+    metrics = walk_forward(Model(winner), draws[:stop], start, stop, seed + fold,
+                           train_window=train_window)
+    return {"fold": fold + 1, "selection_start_round": selection["start_round"],
+            "selection_end_round": selection["end_round"],
+            "selection_mean": selection["mean"], "hypothesis_id": winner.hypothesis_id,
+            "outer": metrics}
+
+
+def save_nested(db, settings, identifier, data_version, splits):
+    folds = settings["folds"]
+    outer_rounds = settings["outer_rounds"]
     result = {"id": identifier, "protocol": NESTED_PROTOCOL, "research_protocol": PROTOCOL,
               "data_version": data_version, "settings": settings, "splits": splits,
               "outer_draws": folds * outer_rounds,
@@ -69,3 +79,13 @@ def nested_validation(db, *, seed=0, domain="all", strategy="grid", candidates=8
         db.execute("INSERT OR IGNORE INTO research_experiments VALUES (?,?,?,?)",
                    (identifier, now(), NESTED_PROTOCOL, canonical(result)))
     return result
+
+
+
+def nested_validation(db, **options):
+    draws, settings, identifier, data_version = prepare_nested(db, **options)
+    cached = db.execute("SELECT payload FROM research_experiments WHERE id=?", (identifier,)).fetchone()
+    if cached:
+        return json.loads(cached[0])
+    splits = [evaluate_fold(draws, settings, fold) for fold in range(settings["folds"])]
+    return save_nested(db, settings, identifier, data_version, splits)

@@ -75,6 +75,7 @@ case "$EVO_ACTION" in
     fi
     "${cli[@]}" predict "${extra[@]}"
     ;;
+  nested-merge) python -m src.evo_loto.distributed --db "$EVO_DB" merge "$EVO_PACKETS"/fold-{0,1}.json ;;
   report) ;;
   doctor) "${cli[@]}" system doctor ;;
   *) exit 2 ;;
