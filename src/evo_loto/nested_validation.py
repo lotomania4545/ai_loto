@@ -16,8 +16,10 @@ NESTED_STRATEGIES = ("coverage", "grid", "random")
 WALK_V5_DOMAINS = ("frequency", "recency", "gap", "trend", "number_theory", "sequence", "lattice",
                    "geometry", "multidimensional", "graph", "signal", "nonlinear", "transition",
                    "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle")
+WALK_V6_DOMAINS = (*WALK_V5_DOMAINS, "gap_survival", "haar_detail")
 CATALOGS = {"walk-v5": WALK_V5_DOMAINS,
-            "walk-v6": (*WALK_V5_DOMAINS, "gap_survival", "haar_detail"),
+            "walk-v6": WALK_V6_DOMAINS,
+            "walk-v7": (*WALK_V6_DOMAINS, "pagerank"),
             PROTOCOL: DOMAINS}
 
 

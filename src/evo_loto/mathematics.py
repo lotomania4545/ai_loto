@@ -10,7 +10,7 @@ LAYOUTS = ("row", "column", "reverse", "snake", "zigzag", "spiral", "rotate", "m
            "diagonal", "prime", "modulo", "sequence", "bit", "permutation")
 DOMAINS = ("frequency", "recency", "gap", "trend", "number_theory", "sequence", "lattice",
            "geometry", "multidimensional", "graph", "signal", "nonlinear",
-           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle", "gap_survival", "haar_detail", "pagerank")
+           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle", "gap_survival", "haar_detail", "pagerank", "markov_transition")
 
 
 def lattice(width, layout="row", seed=0):
@@ -61,6 +61,8 @@ def features(domain, history, window, lag, width, layout, seed):
         return [0.] * 43
     last = recent[-1]
     counts = Counter(n for draw in recent for n in draw)
+    if domain == "markov_transition":
+        return markov_transition_scores(recent)
     if domain == "pagerank":
         return pagerank_scores(recent)
     if domain == "gap_survival":
@@ -196,3 +198,22 @@ def pagerank_scores(recent):
             return next_scores
         scores = next_scores
     return scores
+
+
+
+def markov_transition_scores(recent):
+    """Apply the squared row-stochastic transition matrix to the last draw."""
+    counts: list[Counter[int]] = [Counter() for _ in UNIVERSE]
+    for previous, following in zip(recent[:-1], recent[1:], strict=True):
+        for number in previous:
+            counts[number - 1].update(following)
+    uniform = 1 / len(UNIVERSE)
+    matrix = []
+    for row in counts:
+        total = row.total() + 1
+        matrix.append([(row[n] + uniform) / total for n in UNIVERSE])
+    last = recent[-1]
+    first_step = [sum(matrix[n - 1][j] for n in last) / len(last)
+                  for j in range(len(UNIVERSE))]
+    return [sum(probability * weight for probability, weight in zip(first_step, column, strict=True))
+            for column in zip(*matrix, strict=True)]
