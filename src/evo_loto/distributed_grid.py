@@ -9,18 +9,21 @@ from pathlib import Path
 
 from .mathematics import DOMAINS
 from .models import Model
-from .research import GENERATION_SIZE, PROTOCOL, eligible_history, evaluate_candidate, generation_parents
+from .research import (
+    GENERATION_SIZE, PROTOCOL, eligible_history, evaluate_candidate, generation_parents, propose_bayesian,
+)
 from .search_spaces import candidate, grid_size
 from .storage import canonical, connect, digest, history, now, validate_history
 
 BATCH = 16
+STRATEGIES = ("grid", "beam", "bayesian")
 
 
 def research_scope(domain, seed, budget, strategy):
     if domain not in (*DOMAINS, "all") or not 0 <= seed < 2**32 or not 1 <= budget <= BATCH:
         raise ValueError("invalid grid domain, seed or budget")
-    if strategy not in ("grid", "beam"):
-        raise ValueError("distributed strategy must be grid or beam")
+    if strategy not in STRATEGIES:
+        raise ValueError("unknown distributed research strategy")
     return canonical([PROTOCOL, seed, domain, False, strategy])
 
 
@@ -39,18 +42,24 @@ def next_cursor(db, version, scope):
 
 def plan(db, version, scope, start, domain, seed, budget, strategy):
     boundary = start - start % GENERATION_SIZE
-    if strategy == "beam":
-        stop = min(start + budget, boundary + GENERATION_SIZE)
-        parents = generation_parents(db, version, scope, boundary, beam=True)
+    stop = start + budget
+    if strategy != "grid":
+        stop = min(stop, boundary + GENERATION_SIZE)
+    if strategy != "beam":
+        stop = min(stop, grid_size(domain))
+    if strategy == "bayesian" and start < stop:
+        cohort = propose_bayesian(db, version, scope, seed, domain, boundary)
+        proposals = cohort[start - boundary:stop - boundary]
+        if len(proposals) != stop - start:
+            raise ValueError("incomplete Bayesian candidate cohort")
     else:
-        stop = min(start + budget, grid_size(domain))
-        parents = ()
+        parents = generation_parents(db, version, scope, boundary, beam=True) if strategy == "beam" else ()
+        proposals = [candidate(strategy, seed, cursor, domain, parents, "") for cursor in range(start, stop)]
     seen = {identifier for identifier, in db.execute(
         "SELECT model_id FROM trials WHERE version=? AND scope=? AND cursor<? AND metrics IS NOT NULL",
         (version, scope, start))}
     entries = {}
-    for cursor in range(start, stop):
-        spec = candidate(strategy, seed, cursor, domain, parents, "")
+    for cursor, spec in enumerate(proposals, start):
         identifier = spec.hypothesis_id
         entries[cursor] = spec, identifier not in seen
         seen.add(identifier)
@@ -143,7 +152,7 @@ def main():
     parser.add_argument("--domain", default=os.getenv("EVO_GRID_DOMAIN", "all"))
     parser.add_argument("--seed", type=int, default=os.getenv("EVO_GRID_SEED", "0"))
     parser.add_argument("--budget", type=int, default=os.getenv("EVO_GRID_BUDGET", str(BATCH)))
-    parser.add_argument("--strategy", choices=("grid", "beam"), default=os.getenv("EVO_GRID_STRATEGY", "grid"))
+    parser.add_argument("--strategy", choices=STRATEGIES, default=os.getenv("EVO_GRID_STRATEGY", "grid"))
     args = parser.parse_args()
     options = {"domain": args.domain, "seed": args.seed, "budget": args.budget, "strategy": args.strategy}
     if args.command == "worker":

@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       strategy:
-        description: Exploration strategy (beam stops at the next generation boundary)
+        description: Exploration strategy (adaptive strategies stop at the next generation boundary)
         type: choice
-        options: [grid, beam]
+        options: [grid, beam, bayesian]
         default: grid
       domain:
         description: Research domain (all or a domain supported by research run)

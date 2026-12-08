@@ -108,3 +108,21 @@ def test_distributed_beam_matches_serial_across_generation_boundaries():
         assert distributed.execute(query).fetchall() == serial.execute(query).fetchall()
         assert any(json.loads(payload)["parent_hypothesis_ids"]
                    for payload, in distributed.execute("SELECT hypothesis FROM trials WHERE cursor>=8"))
+
+
+
+def test_distributed_bayesian_matches_serial_with_partial_generations():
+    from src.evo_loto.distributed_grid import merge, worker
+
+    options = {"domain": "frequency", "seed": 11, "strategy": "bayesian"}
+    with closing(connect(":memory:")) as distributed, closing(connect(":memory:")) as serial:
+        for db in (distributed, serial):
+            load_draws(db, date(2026, 1, 1))
+        for budget, count, cursor in ((5, 5, 5), (8, 3, 8), (8, 8, 16), (8, 2, 18), (8, 0, 18)):
+            batch_options = {**options, "budget": budget}
+            packets = [worker(distributed, shard, **batch_options) for shard in (0, 1)]
+            assert merge(distributed, packets, **batch_options) == {"inserted": count, "cursor": cursor}
+            assert merge(distributed, packets, **batch_options) == {"inserted": 0, "cursor": cursor}
+        run(serial, budget=18, **options)
+        query = "SELECT cursor, model_id, metrics FROM trials ORDER BY cursor"
+        assert distributed.execute(query).fetchall() == serial.execute(query).fetchall()
