@@ -23,3 +23,24 @@ def test_backup_is_consistent_private_and_non_overwriting(tmp_path):
     with closing(sqlite3.connect(output)) as snapshot:
         assert snapshot.execute("SELECT round FROM draws").fetchall() == [(1,)]
         assert snapshot.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+
+@pytest.mark.parametrize("second_round", [2, 3])
+def test_maintenance_backup_checks_restored_copy(tmp_path, second_round):
+    from pathlib import Path
+    from subprocess import run
+
+    root = Path(__file__).resolve().parents[1]
+    source = tmp_path / "state.sqlite3"
+    snapshot = tmp_path / "backup.sqlite3"
+    with closing(connect(source)) as db, db:
+        db.executemany("INSERT INTO draws VALUES (?,?,'[1,2,3,4,5,6]',7,'{}','fixture','','')",
+                       [(1, "2000-10-05"), (second_round, "2000-10-12")])
+    original = source.read_bytes()
+    result = run(["bash", "scripts/evo-backup.sh", str(source), str(snapshot)],
+                 cwd=root, capture_output=True, text=True)
+    assert result.returncode == (0 if second_round == 2 else 1), result.stderr
+    assert '"integrity": "ok"' in result.stdout
+    assert source.read_bytes() == original
+    with closing(sqlite3.connect(snapshot)) as db:
+        assert db.execute("SELECT COUNT(*) FROM draws").fetchone() == (2,)

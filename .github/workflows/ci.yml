@@ -18,4 +18,4 @@ jobs:
       - run: mypy --python-version 3.12 --follow-imports=silent src/evo_loto
       - run: python -m pytest -o addopts='' -q
       - run: python -S -m src.evo_loto.cli --help
-      - run: bash -n scripts/evo-state.sh
+      - run: bash -n scripts/evo-state.sh && bash -n scripts/evo-backup.sh
