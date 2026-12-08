@@ -1,18 +1,19 @@
 """Evaluate independent chronological folds and merge them on one writer."""
 import argparse
 import json
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from .nested_validation import evaluate_fold, prepare_nested, save_nested
+from .nested_validation import NESTED_STRATEGIES, evaluate_fold, prepare_nested, save_nested
 from .storage import canonical, connect, digest
 
 FOLDS = 2
 
 
-def worker(db, fold):
-    draws, settings, identifier, _ = prepare_nested(db, folds=FOLDS)
+def worker(db, fold, **options):
+    draws, settings, identifier, _ = prepare_nested(db, folds=FOLDS, **options)
     if fold not in range(FOLDS):
         raise ValueError("invalid worker fold")
     saved = db.execute("SELECT payload FROM research_experiments WHERE id=?", (identifier,)).fetchone()
@@ -20,8 +21,8 @@ def worker(db, fold):
     return {"experiment": identifier, "split": split, "checksum": digest([identifier, split])}
 
 
-def merge(db, packets):
-    draws, settings, identifier, version = prepare_nested(db, folds=FOLDS)
+def merge(db, packets, **options):
+    draws, settings, identifier, version = prepare_nested(db, folds=FOLDS, **options)
     splits: dict[int, dict] = {}
     length = settings["outer_rounds"]
     for packet in packets:
@@ -54,11 +55,15 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("worker").add_argument("fold", type=int, choices=range(FOLDS))
     commands.add_parser("merge").add_argument("packets", type=Path, nargs="+")
+    parser.add_argument("--strategy", choices=NESTED_STRATEGIES,
+                        default=os.getenv("EVO_NESTED_STRATEGY", "grid"))
+    parser.add_argument("--train-window", type=int, default=os.getenv("EVO_NESTED_TRAIN_WINDOW") or None)
     args = parser.parse_args()
+    options = {"strategy": args.strategy, "train_window": args.train_window}
     if args.command == "worker":
         uri = args.db.resolve().as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as db:
-            result = worker(db, args.fold)
+            result = worker(db, args.fold, **options)
     else:
         packets = []
         for path in args.packets:
@@ -66,7 +71,7 @@ def main():
                 parser.error("worker packet exceeds 64 KiB")
             packets.append(json.loads(path.read_text()))
         with closing(connect(args.db)) as db:
-            result = merge(db, packets)
+            result = merge(db, packets, **options)
     print(canonical(result))
 
 

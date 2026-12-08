@@ -72,22 +72,23 @@ def test_holdout_rolling_window_is_frozen_for_all_comparators():
         assert metrics["same_mode_rank_tickets"]["train_window"] == 20
 
 
-def test_distributed_nested_matches_serial_and_rejects_incomplete_or_stale_results():
+@pytest.mark.parametrize("options", [{}, {"strategy": "random", "train_window": 20}])
+def test_distributed_nested_matches_serial_and_rejects_incomplete_or_stale_results(options):
     from src.evo_loto.distributed import merge, worker
 
     with closing(connect(":memory:")) as db:
         load_draws(db, date(2026, 1, 1), count=80)
-        first, second = (worker(db, i) for i in range(2))
+        first, second = (worker(db, i, **options) for i in range(2))
         with pytest.raises(ValueError, match="missing"):
-            merge(db, [first])
+            merge(db, [first], **options)
         with pytest.raises(ValueError, match="checksum"):
-            merge(db, [first, {**second, "checksum": ""}])
+            merge(db, [first, {**second, "checksum": ""}], **options)
         assert db.execute("SELECT COUNT(*) FROM research_experiments").fetchone() == (0,)
-        expected = nested_validation(db, folds=2)
+        expected = nested_validation(db, folds=2, **options)
         db.execute("DELETE FROM research_experiments")
-        assert merge(db, [second, first, first]) == expected
-        assert worker(db, 0) == first
-        assert merge(db, [first, second]) == expected
+        assert merge(db, [second, first, first], **options) == expected
+        assert worker(db, 0, **options) == first
+        assert merge(db, [first, second], **options) == expected
         db.execute("UPDATE draws SET numbers=? WHERE round=48", (canonical([1, 2, 3, 4, 5, 6]),))
         with pytest.raises(ValueError, match="identity"):
-            merge(db, [first, second])
+            merge(db, [first, second], **options)

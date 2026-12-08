@@ -1,5 +1,19 @@
 name: EVO-Loto distributed nested evaluation
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      strategy:
+        description: Candidate search strategy
+        type: choice
+        options: [grid, coverage, random]
+        default: grid
+      train_window:
+        description: Rolling training window in draws (8–260). Leave blank for expanding.
+        type: string
+        required: false
+env:
+  EVO_NESTED_STRATEGY: ${{ inputs.strategy }}
+  EVO_NESTED_TRAIN_WINDOW: ${{ inputs.train_window }}
 permissions:
   contents: read
 concurrency:
