@@ -20,12 +20,14 @@ WALK_V6_DOMAINS = (*WALK_V5_DOMAINS, "gap_survival", "haar_detail")
 WALK_V7_DOMAINS = (*WALK_V6_DOMAINS, "pagerank")
 WALK_V8_DOMAINS = (*WALK_V7_DOMAINS, "markov_transition")
 WALK_V9_DOMAINS = (*WALK_V8_DOMAINS, "dct_smooth")
+WALK_V10_DOMAINS = (*WALK_V9_DOMAINS, "change_point")
 CATALOGS = {"walk-v5": WALK_V5_DOMAINS,
             "walk-v6": WALK_V6_DOMAINS,
             "walk-v7": WALK_V7_DOMAINS,
             "walk-v8": WALK_V8_DOMAINS,
             "walk-v9": WALK_V9_DOMAINS,
-            "walk-v10": (*WALK_V9_DOMAINS, "change_point"),
+            "walk-v10": WALK_V10_DOMAINS,
+            "walk-v11": (*WALK_V10_DOMAINS, "autoregression"),
             PROTOCOL: DOMAINS}
 
 

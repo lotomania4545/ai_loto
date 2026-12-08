@@ -11,7 +11,7 @@ LAYOUTS = ("row", "column", "reverse", "snake", "zigzag", "spiral", "rotate", "m
            "diagonal", "prime", "modulo", "sequence", "bit", "permutation")
 DOMAINS = ("frequency", "recency", "gap", "trend", "number_theory", "sequence", "lattice",
            "geometry", "multidimensional", "graph", "signal", "nonlinear",
-           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle", "gap_survival", "haar_detail", "pagerank", "markov_transition", "dct_smooth", "change_point", "autoregression")
+           "transition", "hypergraph", "autocorrelation", "entropy", "toroidal", "triangle", "gap_survival", "haar_detail", "pagerank", "markov_transition", "dct_smooth", "change_point", "autoregression", "local_level")
 
 
 def lattice(width, layout="row", seed=0):
@@ -62,6 +62,8 @@ def features(domain, history, window, lag, width, layout, seed):
         return [0.] * 43
     last = recent[-1]
     counts = Counter(n for draw in recent for n in draw)
+    if domain == "local_level":
+        return local_level_scores(recent)
     if domain == "autoregression":
         return autoregression_scores(recent, counts)
     if domain == "change_point":
@@ -287,4 +289,22 @@ def autoregression_scores(recent, totals):
         slope = covariance / (variance + 1)
         score = response_sum / pairs + slope * (int(number in last) - predictor_mean)
         scores.append(score)
+    return scores
+
+
+
+def local_level_scores(recent):
+    """Filter binary indicators with a scalar Gaussian local-level approximation."""
+    base_rate = 6 / len(UNIVERSE)
+    observation_variance = base_rate * (1 - base_rate)
+    process_variance = observation_variance / 100
+    variance = observation_variance
+    scores = [base_rate] * len(UNIVERSE)
+    for draw in recent:
+        predicted_variance = variance + process_variance
+        gain = predicted_variance / (predicted_variance + observation_variance)
+        variance = (1 - gain) * predicted_variance
+        observed = set(draw)
+        scores = [score + gain * (int(number in observed) - score)
+                  for number, score in zip(UNIVERSE, scores, strict=True)]
     return scores
