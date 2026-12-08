@@ -165,3 +165,31 @@ def test_line_research_reports_saved_batches_and_failures(monkeypatch, tmp_path)
     assert "27件" in message
     assert "上限に到達" in message
     assert identity == "evo-loto-research:run:2"
+
+
+def test_champion_line_notification_uses_recent_promoted_decision(monkeypatch, tmp_path):
+    from src.evo_loto import line_delivery
+
+    database = tmp_path / "state.sqlite3"
+    monkeypatch.setattr(line_delivery, "send", lambda message, identity: (message, identity))
+    candidate = canonical({"hypothesis_id": "model-a"})
+    better = champion.decide(2, [{"candidate": 2, "baseline": 0} for _ in range(64)], False)
+    worse = champion.decide(3, [{"candidate": 0, "baseline": 2} for _ in range(64)], False)
+    with closing(connect(database)) as db:
+        assert not line_delivery.deliver_champion(database)
+        old = (datetime.fromisoformat(now()) - timedelta(days=2)).isoformat()
+        db.execute("INSERT INTO competitions VALUES (?,?,?,?,?,?,?,?)",
+                   (1, 1, 64, old, candidate, None, canonical(better), old))
+        db.commit()
+        assert not line_delivery.deliver_champion(database)
+        for identifier, first, decision in ((2, 65, better), (3, 129, worse)):
+            timestamp = now()
+            db.execute("INSERT INTO competitions VALUES (?,?,?,?,?,?,?,?)",
+                       (identifier, first, first + 63, timestamp,
+                        candidate, None, canonical(decision), timestamp))
+        db.commit()
+    message, identity = line_delivery.deliver_champion(database)
+    assert "第65〜128回、評価 64件" in message
+    assert "無作為対照との差 +2.000個／口" in message
+    assert identity.startswith("evo-loto-champion:2:")
+    assert line_delivery.deliver_champion(database) == (message, identity)

@@ -103,6 +103,15 @@ jobs:
           LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
           LINE_RECIPIENT_ID: ${{ secrets.LINE_RECIPIENT_ID }}
         run: python -m src.evo_loto.line_delivery --result "$RUNNER_TEMP/evo-line-result.sqlite3"
+      - name: Send Champion promotion to LINE
+        if: >-
+          ${{ !cancelled() && steps.state.outcome == 'success' &&
+              inputs.action == 'data' && inputs.line_notification && !inputs.dry_run &&
+              vars.ENABLE_LINE_NOTIFICATION == 'true' }}
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_RECIPIENT_ID: ${{ secrets.LINE_RECIPIENT_ID }}
+        run: python -m src.evo_loto.line_delivery --champion "$RUNNER_TEMP/evo-line-result.sqlite3"
       - name: Send research status to LINE
         if: >-
           ${{ !cancelled() && (steps.state.outcome == 'success' || steps.state.outcome == 'failure') &&

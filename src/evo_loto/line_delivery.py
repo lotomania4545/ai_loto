@@ -39,6 +39,31 @@ def deliver_result(database):
     return send(message, f"evo-loto-result:{draw}:{evaluated_at}")
 
 
+def deliver_champion(database):
+    uri = database.resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        row = db.execute(
+            "SELECT id, start_round, end_round, candidate, decision, decided_at "
+            "FROM competitions WHERE json_extract(decision, '$.promoted') = 1 "
+            "ORDER BY decided_at DESC, id DESC LIMIT 1").fetchone()
+    if row is None:
+        return False
+    identifier, start, end, candidate, decision, decided_at = row
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(decided_at)
+    if not timedelta(0) <= age < timedelta(hours=24):
+        return False
+    model_id = json.loads(candidate)["hypothesis_id"]
+    result = json.loads(decision)
+    baseline = result["comparisons"]["baseline"]["mean_delta"]
+    message = (f"EVO-Loto Champion更新\nモデル {model_id}\n"
+               f"第{start}〜{end}回、評価 {result['forecasts']}件\n"
+               f"無作為対照との差 {baseline:+.3f}個／口")
+    if "incumbent" in result["comparisons"]:
+        incumbent = result["comparisons"]["incumbent"]["mean_delta"]
+        message += f"\n前Championとの差 {incumbent:+.3f}個／口"
+    return send(message, f"evo-loto-champion:{identifier}:{decided_at}")
+
+
 def deliver_research(path, identity, failed=False):
     batches = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
     if not batches and not failed:
@@ -65,6 +90,7 @@ def send(message, identity):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("forecast", type=Path)
+    parser.add_argument("--champion", action="store_true")
     parser.add_argument("--result", action="store_true", help="Read the latest settled result from SQLite")
     parser.add_argument("--research", metavar="RUN_ATTEMPT")
     parser.add_argument("--failed", action="store_true")
@@ -72,6 +98,8 @@ def main():
     try:
         if args.research:
             sent = deliver_research(args.forecast, args.research, args.failed)
+        elif args.champion:
+            sent = deliver_champion(args.forecast)
         elif args.result:
             sent = deliver_result(args.forecast)
         else:
